@@ -27,7 +27,7 @@ class GhidraEvidenceCollector:
 
     @staticmethod
     def _decode_result(value: Any) -> Any:
-        """Normalize JSON, MCP content blocks, and GhidraMCP response envelopes."""
+        """Normalize MCP results, including LangChain ToolMessage artifacts."""
         if isinstance(value, str):
             try:
                 parsed = json.loads(value)
@@ -35,7 +35,42 @@ class GhidraEvidenceCollector:
                 return value
             return GhidraEvidenceCollector._decode_result(parsed)
 
+        if isinstance(value, list):
+            decoded = []
+            for block in value:
+                text = block.get("text") if isinstance(block, dict) else None
+                if isinstance(text, str):
+                    parsed = GhidraEvidenceCollector._decode_result(text)
+                    if parsed is not text:
+                        decoded.append(parsed)
+            if len(decoded) == 1:
+                return decoded[0]
+            if decoded:
+                return decoded
+            return value
+
         if not isinstance(value, dict):
+            # langchain-mcp-adapters returns a LangChain ToolMessage when a
+            # StructuredTool uses response_format="content_and_artifact".
+            # Machine-readable MCP structuredContent is placed in .artifact,
+            # while the user-visible text is placed in .content.
+            status = getattr(value, "status", None)
+            if status == "error":
+                content = getattr(value, "content", "")
+                raise RuntimeError(f"MCP tool returned an error: {content}")
+
+            artifact = getattr(value, "artifact", None)
+            if artifact is not None:
+                if isinstance(artifact, dict):
+                    for key in ("structured_content", "structuredContent"):
+                        structured = artifact.get(key)
+                        if structured is not None:
+                            return GhidraEvidenceCollector._decode_result(structured)
+                return GhidraEvidenceCollector._decode_result(artifact)
+
+            content = getattr(value, "content", None)
+            if content is not None:
+                return GhidraEvidenceCollector._decode_result(content)
             return value
 
         if value.get("isError") is True:
@@ -53,19 +88,9 @@ class GhidraEvidenceCollector:
             if structured is not None:
                 return GhidraEvidenceCollector._decode_result(structured)
 
-        content = value.get("content")
-        if isinstance(content, list):
-            decoded = []
-            for block in content:
-                text = block.get("text") if isinstance(block, dict) else None
-                if isinstance(text, str):
-                    parsed = GhidraEvidenceCollector._decode_result(text)
-                    if parsed != text:
-                        decoded.append(parsed)
-
-            if len(decoded) == 1:
-                return decoded[0]
-            if decoded:
+        if "content" in value:
+            decoded = GhidraEvidenceCollector._decode_result(value["content"])
+            if decoded is not value["content"]:
                 return decoded
 
         return value
@@ -96,8 +121,10 @@ class GhidraEvidenceCollector:
                 f"Required GhidraMCP tool is not available: {name}{detail}"
             )
         args = arguments or {}
+        raw_result: Any = None
         try:
-            result = self._decode_result(await tool.ainvoke(args))
+            raw_result = await tool.ainvoke(args)
+            result = self._decode_result(raw_result)
         except Exception as exc:
             self.calls.append(
                 {
@@ -108,7 +135,20 @@ class GhidraEvidenceCollector:
                 }
             )
             raise
-        self.calls.append({"tool": name, "arguments": args, "status": "ok"})
+
+        call_record = {"tool": name, "arguments": args, "status": "ok"}
+        if name == "get_program_info":
+            call_record.update(
+                {
+                    "raw_result_type": type(raw_result).__name__,
+                    "decoded_result_type": type(result).__name__,
+                    "decoded_fields": sorted(result) if isinstance(result, dict) else [],
+                    "sha256_present": bool(
+                        isinstance(result, dict) and result.get("sha256")
+                    ),
+                }
+            )
+        self.calls.append(call_record)
         return result
 
     @staticmethod

@@ -1,4 +1,5 @@
 import unittest
+from types import SimpleNamespace
 
 from bsca.ghidra import GhidraEvidenceCollector
 
@@ -58,6 +59,44 @@ class GhidraResultTests(unittest.TestCase):
     def test_decode_mcp_error_result(self):
         with self.assertRaisesRegex(RuntimeError, "MCP tool returned an error"):
             GhidraEvidenceCollector._decode_result({"isError": True, "content": []})
+
+    def test_decode_langchain_tool_message_structured_artifact(self):
+        message = SimpleNamespace(
+            content=[{"type": "text", "text": "Program information loaded."}],
+            artifact={
+                "structured_content": {
+                    "name": "libtmessages.49.so",
+                    "sha256": "abc123",
+                }
+            },
+            status="success",
+        )
+        result = GhidraEvidenceCollector._decode_result(message)
+        self.assertEqual(result["name"], "libtmessages.49.so")
+        self.assertEqual(result["sha256"], "abc123")
+
+    def test_decode_langchain_tool_message_text_fallback(self):
+        message = SimpleNamespace(
+            content=[
+                {
+                    "type": "text",
+                    "text": '{"name": "libtmessages.49.so", "sha256": "abc123"}',
+                }
+            ],
+            artifact=None,
+            status="success",
+        )
+        result = GhidraEvidenceCollector._decode_result(message)
+        self.assertEqual(result["sha256"], "abc123")
+
+    def test_decode_langchain_tool_message_error(self):
+        message = SimpleNamespace(
+            content="No open Ghidra program",
+            artifact=None,
+            status="error",
+        )
+        with self.assertRaisesRegex(RuntimeError, "MCP tool returned an error"):
+            GhidraEvidenceCollector._decode_result(message)
 
     def test_function_entry_address_prefers_ghidra_function_info(self):
         address = GhidraEvidenceCollector._function_entry_address(
