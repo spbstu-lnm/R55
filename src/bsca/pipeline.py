@@ -27,6 +27,23 @@ def _read_json(path: str) -> dict[str, Any]:
     return value
 
 
+def _should_refine_assessment(state: BSCAState) -> bool:
+    """Refine only a valid unknown verdict, never an LLM/API/schema failure."""
+    if state.get("assessment_error"):
+        return False
+    assessment = state.get("assessment", {})
+    evidence = state.get("ghidra_evidence", {})
+    iteration = state.get("refinement_iteration", 0)
+    config = state.get("config", {})
+    max_iterations = int(config.get("max_refinement_iterations", 2))
+    return bool(
+        assessment.get("status") == "unknown"
+        and evidence.get("has_more_functions")
+        and iteration <= max_iterations
+        and evidence.get("status") != "unavailable"
+    )
+
+
 async def build_pipeline(
     config_path: str,
     fingerprints_path: str,
@@ -45,9 +62,12 @@ async def build_pipeline(
         base_url=base_url,
         api_key=api_key,
         temperature=0,
-        timeout=180,
-        max_retries=1,
+        timeout=int(config.get("llm_timeout_seconds", 180)),
+        max_retries=int(config.get("llm_max_retries", 0)),
     )
+    if config.get("llm_json_mode", True):
+        # LM Studio's OpenAI-compatible endpoint supports JSON-object response mode.
+        llm = llm.bind(response_format={"type": "json_object"})
 
     mcp_client = MultiServerMCPClient(
         {
@@ -111,6 +131,7 @@ async def build_pipeline(
 
     async def assessment_node(state: BSCAState) -> dict[str, Any]:
         iteration = state.get("refinement_iteration", 0) + 1
+        assessment_error: str | None = None
         try:
             assessment = await assess_with_llm(
                 llm,
@@ -121,6 +142,9 @@ async def build_pipeline(
                 state["config"],
             )
         except Exception as exc:
+            assessment_error = f"{type(exc).__name__}: {exc}"
+            errors = list(state.get("errors", []))
+            errors.append(f"LLM assessment: {assessment_error}")
             assessment = {
                 "status": "unknown",
                 "confidence": 0.0,
@@ -133,7 +157,12 @@ async def build_pipeline(
                 "limitations": [f"{type(exc).__name__}: {exc}"],
                 "search_signature": None,
             }
-        return {"assessment": assessment, "refinement_iteration": iteration}
+        return {
+            "assessment": assessment,
+            "refinement_iteration": iteration,
+            "assessment_error": assessment_error,
+            "errors": errors if assessment_error else state.get("errors", []),
+        }
 
     async def refine_node(state: BSCAState) -> dict[str, Any]:
         previous = state.get("ghidra_evidence", {})
@@ -174,17 +203,7 @@ async def build_pipeline(
         }
 
     def should_refine(state: BSCAState) -> str:
-        assessment = state.get("assessment", {})
-        evidence = state.get("ghidra_evidence", {})
-        iteration = state.get("refinement_iteration", 0)
-        max_iterations = int(state.get("config", {}).get("max_refinement_iterations", 2))
-        has_more = bool(evidence.get("has_more_functions"))
-        return "refine" if (
-            assessment.get("status") == "unknown"
-            and has_more
-            and iteration <= max_iterations
-            and evidence.get("status") != "unavailable"
-        ) else "report"
+        return "refine" if _should_refine_assessment(state) else "report"
 
     async def report_node(state: BSCAState) -> dict[str, Any]:
         report = {
@@ -201,6 +220,7 @@ async def build_pipeline(
                 "summary": "Assessment was not completed.",
             }),
             "errors": state.get("errors", []),
+            "assessment_error": state.get("assessment_error"),
             "iterations": state.get("refinement_iteration", 0),
         }
         output_dir = Path(state.get("output_path", "reports"))
