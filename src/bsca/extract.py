@@ -57,7 +57,7 @@ def _pe_metadata(data: bytes) -> dict[str, Any]:
                     key = key.decode("utf-8", errors="replace")
                 if isinstance(value, bytes):
                     value = value.decode("utf-8", errors="replace")
-                version_metadata[str(key)] = str(value).rstrip("\\x00")
+                version_metadata[str(key)] = str(value).rstrip("\x00")
     for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
         library = entry.dll.decode("utf-8", errors="replace")
         libraries.append(library)
