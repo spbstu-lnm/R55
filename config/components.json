@@ -1,4 +1,18 @@
 {
   "schema_version": 1,
-  "components": []
+  "components": [
+    {
+      "name": "SQLite",
+      "ecosystem": "native",
+      "match_any_strings": [
+        "sqlite_master",
+        "sqlite_rename_table",
+        "sqlite_version"
+      ],
+      "match_any_imports": [],
+      "match_any_libraries": [],
+      "match_any_metadata": [],
+      "version_signatures": []
+    }
+  ]
 }
