@@ -57,8 +57,18 @@ async def build_pipeline(
             }
         }
     )
-    mcp_tools = await mcp_client.get_tools()
-    collector = GhidraEvidenceCollector(mcp_client, mcp_tools)
+    mcp_initialization_error: str | None = None
+    try:
+        mcp_tools = await mcp_client.get_tools()
+    except Exception as exc:
+        mcp_tools = []
+        mcp_initialization_error = f"{type(exc).__name__}: {exc}"
+
+    collector = GhidraEvidenceCollector(
+        mcp_client,
+        mcp_tools,
+        initialization_error=mcp_initialization_error,
+    )
 
     async def extract_node(state: BSCAState) -> dict[str, Any]:
         return {"binary_info": extract_binary(state["binary_path"]), "errors": []}
