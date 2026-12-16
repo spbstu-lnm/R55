@@ -31,7 +31,7 @@ class AssessmentValidationTests(unittest.TestCase):
             self.ghidra,
         )
         self.assertEqual(result.status, "vulnerable")
-        self.assertEqual(result.evidence[0].address, "0x00401000")
+        self.assertEqual(result.evidence[0].address, "0x401000")
 
     def test_address_with_different_zero_padding_matches_function(self):
         result = validate_assessment(
