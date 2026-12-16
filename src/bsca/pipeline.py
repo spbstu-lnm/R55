@@ -83,6 +83,7 @@ async def build_pipeline(
                 state["config"],
                 state.get("component_candidates", []),
                 offset=state.get("ghidra_offset", 0),
+                expected_sha256=state.get("binary_info", {}).get("sha256"),
             )
             return {"ghidra_evidence": evidence}
         except Exception as exc:
@@ -131,6 +132,7 @@ async def build_pipeline(
             state["config"],
             state.get("component_candidates", []),
             offset=next_offset,
+            expected_sha256=state.get("binary_info", {}).get("sha256"),
         )
         prior_functions = list(previous.get("decompiled_functions", []))
         known = {item.get("address") for item in prior_functions}
