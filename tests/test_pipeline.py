@@ -1,6 +1,6 @@
 import unittest
 
-from bsca.pipeline import _exception_details, _llm_response_format, _should_refine_assessment
+from bsca.pipeline import _exception_details, _llm_response_format, _llm_timeout, _should_refine_assessment
 
 
 class RefinementRoutingTests(unittest.TestCase):
@@ -31,6 +31,27 @@ class RefinementRoutingTests(unittest.TestCase):
 
 
 class LLMRequestConfigurationTests(unittest.TestCase):
+    def test_model_generation_has_no_read_timeout(self):
+        timeout = _llm_timeout({
+            "llm_connect_timeout_seconds": 10,
+            "llm_read_timeout_seconds": None,
+            "llm_write_timeout_seconds": 60,
+            "llm_pool_timeout_seconds": 10,
+        })
+        self.assertEqual(timeout.connect, 10)
+        self.assertIsNone(timeout.read)
+        self.assertEqual(timeout.write, 60)
+        self.assertEqual(timeout.pool, 10)
+
+    def test_read_timeout_can_be_configured(self):
+        timeout = _llm_timeout({
+            "llm_connect_timeout_seconds": 5,
+            "llm_read_timeout_seconds": 900,
+            "llm_write_timeout_seconds": 30,
+            "llm_pool_timeout_seconds": 5,
+        })
+        self.assertEqual(timeout.read, 900)
+
     def test_json_mode_uses_lm_studio_json_schema_format(self):
         response_format = _llm_response_format({"llm_json_mode": True})
         self.assertEqual(response_format["type"], "json_schema")
