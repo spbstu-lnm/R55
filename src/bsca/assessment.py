@@ -23,11 +23,13 @@ Rules:
 - Every decisive evidence item must use the exact function entry address of a decompiled function.
 - Every decisive evidence item must include an excerpt copied verbatim from that function's decompilation.
 - Do not cite Xrefs alone as proof of the vulnerable/fixed implementation; use them to explain references/reachability only.
-- GhidraMCP get_function_calls returns a one-level caller list in this pipeline, not a complete path from an entry point.
-- Do not set reachable=true from a one-level caller list alone. Use null unless an explicit entry-point path is provided in the observations.
-- Return one JSON object with keys: status, confidence, vulnerable_code_present,
-  fixed_code_present, reachable, summary, reasoning, evidence, limitations,
-  search_signature. status must be vulnerable, not_vulnerable, or unknown.
+- GhidraMCP caller data is one level deep, not a complete path from an entry point.
+- Do not set reachable=true from a one-level caller list alone. Use null unless an explicit entry-point path is provided.
+- Return exactly one JSON object and no Markdown or prose outside it.
+- confidence MUST be a JSON number from 0.0 to 1.0, never a label such as "low", "medium", or "high".
+- limitations MUST be an array of strings, including when empty.
+- vulnerable_code_present, fixed_code_present, and reachable must be true, false, or null.
+- status must be vulnerable, not_vulnerable, or unknown.
 - Each evidence item must have kind, address (or null), description, and excerpt (or null).
 - Keep confidence conservative. Empty evidence means status must be unknown.
 """
@@ -190,6 +192,296 @@ def validate_assessment(
     return assessment
 
 
+
+def _first_string(value: Any, keys: tuple[str, ...]) -> str | None:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        for key in keys:
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate:
+                return candidate
+    return None
+
+
+def _decompilation_text(entry: dict[str, Any]) -> str:
+    value = entry.get("decompilation")
+    if isinstance(value, str):
+        return value
+    if isinstance(value, dict):
+        for key in ("code", "pseudocode", "decompilation"):
+            candidate = value.get(key)
+            if isinstance(candidate, str):
+                return candidate
+    return ""
+
+
+def _function_name(entry: dict[str, Any]) -> str | None:
+    for value in (entry.get("function"), entry.get("decompilation")):
+        if isinstance(value, dict):
+            nested = value.get("function")
+            if isinstance(nested, dict) and isinstance(nested.get("name"), str):
+                return nested["name"]
+            if isinstance(value.get("name"), str):
+                return value["name"]
+    return None
+
+
+def _record_items(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict):
+        for key in ("items", "imports", "entries", "results"):
+            candidate = value.get(key)
+            if isinstance(candidate, list):
+                return candidate
+    return []
+
+
+def _compact_imports(value: Any, limit: int = 40) -> list[str]:
+    result: list[str] = []
+    for item in _record_items(value):
+        if isinstance(item, str):
+            result.append(item)
+        elif isinstance(item, dict):
+            name = _first_string(
+                item,
+                ("name", "symbol", "import", "function", "library", "value"),
+            )
+            if name:
+                result.append(name)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def _compact_strings(value: Any, limit: int = 40) -> list[dict[str, str]]:
+    result: list[dict[str, str]] = []
+    for item in _record_items(value):
+        if not isinstance(item, dict):
+            continue
+        address = _first_string(item, ("address", "location"))
+        marker = _first_string(item, ("value", "string", "text"))
+        if marker:
+            entry = {"value": marker[:300]}
+            if address:
+                entry["address"] = address
+            result.append(entry)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def _compact_cve_records(records: Any, limit: int = 2) -> list[dict[str, Any]]:
+    result: list[dict[str, Any]] = []
+    for record in records if isinstance(records, list) else []:
+        if not isinstance(record, dict):
+            continue
+        compact = {
+            key: record[key]
+            for key in ("id", "published", "last_modified")
+            if key in record
+        }
+        description = record.get("description")
+        if isinstance(description, str):
+            compact["description"] = description[:3000]
+        cpe_matches = record.get("cpe_matches")
+        if isinstance(cpe_matches, list):
+            compact["cpe_matches"] = cpe_matches[:12]
+        references = record.get("references")
+        if isinstance(references, list):
+            compact["references"] = references[:8]
+        result.append(compact)
+        if len(result) >= limit:
+            break
+    return result
+
+
+def _compact_decompiled_functions(
+    evidence: dict[str, Any],
+    config: dict[str, Any],
+) -> list[dict[str, Any]]:
+    functions = evidence.get("decompiled_functions", [])
+    if not isinstance(functions, list):
+        return []
+
+    hints = [
+        str(value).casefold()
+        for value in config.get("ghidra", {}).get("function_name_hints", [])
+    ]
+    address_hints = [
+        str(value).casefold().removeprefix("0x")
+        for value in config.get("ghidra", {}).get("function_address_hints", [])
+    ]
+
+    def rank(entry: dict[str, Any], index: int) -> tuple[int, int]:
+        name = (_function_name(entry) or "").casefold()
+        address = str(entry.get("address", "")).casefold().removeprefix("0x")
+        requested = str(entry.get("requested_address", "")).casefold().removeprefix("0x")
+        identity = f"{name} {address} {requested}"
+        for priority, hint in enumerate(hints):
+            if hint and hint in identity:
+                return priority, index
+        for offset, hint in enumerate(address_hints, start=len(hints)):
+            if hint and (hint in address or hint in requested):
+                return offset, index
+        return len(hints) + len(address_hints), index
+
+    ranked = [
+        (rank(entry, index), entry)
+        for index, entry in enumerate(functions)
+        if isinstance(entry, dict)
+    ]
+    ranked.sort(key=lambda pair: pair[0])
+
+    max_functions = max(1, int(config.get("max_assessment_functions", 6)))
+    per_function_chars = max(1000, int(config.get("max_assessment_function_chars", 10000)))
+    total_chars = max(2000, int(config.get("max_assessment_code_chars", 36000)))
+    result: list[dict[str, Any]] = []
+
+    for _, entry in ranked:
+        if len(result) >= max_functions or total_chars <= 0:
+            break
+        code = _decompilation_text(entry)
+        if not code:
+            continue
+        selected = code[: min(len(code), per_function_chars, total_chars)]
+        if len(selected) < len(code):
+            selected += "\n[DECOMPILATION TRUNCATED FOR CONTEXT BUDGET]"
+        total_chars -= min(len(code), per_function_chars, total_chars)
+
+        compact: dict[str, Any] = {
+            "address": str(entry.get("address", "")),
+            "decompilation": selected,
+        }
+        name = _function_name(entry)
+        if name:
+            compact["name"] = name
+        requested = entry.get("requested_address")
+        if isinstance(requested, str) and requested != compact["address"]:
+            compact["requested_address"] = requested
+        result.append(compact)
+
+    return result
+
+
+def _build_assessment_payload(
+    binary_info: dict[str, Any],
+    component_candidates: list[dict[str, Any]],
+    cve_lookup: dict[str, Any],
+    ghidra_evidence: dict[str, Any],
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    binary_keys = (
+        "file_name", "file_size", "sha256", "format", "architecture",
+        "entry_point", "entry_point_rva", "elf_type", "image_base",
+        "libraries", "version_metadata", "string_count", "import_count",
+        "metadata_error", "file_description",
+    )
+    compact_binary = {
+        key: binary_info[key]
+        for key in binary_keys
+        if key in binary_info
+    }
+    compact_binary["libraries"] = list(compact_binary.get("libraries", []))[:40]
+
+    compact_candidates = []
+    for candidate in component_candidates[:8]:
+        if not isinstance(candidate, dict):
+            continue
+        compact_candidates.append({
+            key: candidate[key]
+            for key in (
+                "name", "ecosystem", "match_score", "version_candidates",
+                "matched_strings", "matched_imports", "matched_libraries",
+                "matched_metadata", "evidence",
+            )
+            if key in candidate
+        })
+
+    program = ghidra_evidence.get("program_info")
+    program_keys = (
+        "name", "program_name", "sha256", "language", "compiler",
+        "image_base", "executable_format", "executable_path",
+    )
+    compact_program = (
+        {key: program[key] for key in program_keys if key in program}
+        if isinstance(program, dict) else None
+    )
+
+    tool_calls = ghidra_evidence.get("tool_calls", [])
+    tool_counts: dict[str, int] = {}
+    tool_errors = 0
+    if isinstance(tool_calls, list):
+        for call in tool_calls:
+            if not isinstance(call, dict):
+                continue
+            name = str(call.get("tool", "unknown"))
+            tool_counts[name] = tool_counts.get(name, 0) + 1
+            if call.get("status") == "error":
+                tool_errors += 1
+
+    observations = {
+        "program_info": compact_program,
+        "imports": _compact_imports(ghidra_evidence.get("imports")),
+        "matched_strings": _compact_strings(ghidra_evidence.get("matched_strings")),
+        "matched_functions": [
+            {
+                key: item[key]
+                for key in ("name", "address")
+                if key in item
+            }
+            for item in ghidra_evidence.get("matched_functions", [])[:30]
+            if isinstance(item, dict)
+        ],
+        "decompiled_functions": _compact_decompiled_functions(ghidra_evidence, config),
+        "collection_summary": {
+            "decompiled_function_count": len(ghidra_evidence.get("decompiled_functions", [])),
+            "matched_string_count": len(ghidra_evidence.get("matched_strings", [])),
+            "matched_function_count": len(ghidra_evidence.get("matched_functions", [])),
+            "xref_match_count": len(ghidra_evidence.get("xref_matches", [])),
+            "tool_call_counts": tool_counts,
+            "tool_error_count": tool_errors,
+        },
+    }
+
+    return {
+        "application": config.get("application"),
+        "analyst_context": str(config.get("analyst_context", ""))[:5000],
+        "target_cve": config.get("target_cve"),
+        "binary": compact_binary,
+        "component_candidates": compact_candidates,
+        "cve_records": _compact_cve_records(cve_lookup.get("records", [])),
+        "ghidra_observations": observations,
+    }
+
+
+def _serialize_bounded_payload(payload: dict[str, Any], max_chars: int) -> str:
+    functions = payload["ghidra_observations"]["decompiled_functions"]
+
+    def serialize() -> str:
+        return json.dumps(payload, ensure_ascii=False, default=str)
+
+    result = serialize()
+    while len(result) > max_chars and functions:
+        last = functions[-1]
+        code = last.get("decompilation", "")
+        excess = len(result) - max_chars
+        if len(code) > 1200:
+            keep = max(1000, len(code) - excess - 64)
+            last["decompilation"] = code[:keep] + "\n[DECOMPILATION TRUNCATED FOR CONTEXT BUDGET]"
+        else:
+            functions.pop()
+        result = serialize()
+
+    if len(result) > max_chars:
+        raise ValueError(
+            f"Assessment payload exceeds max_assessment_payload_chars "
+            f"({len(result)} > {max_chars}) after evidence compaction"
+        )
+    return result
+
+
 async def assess_with_llm(
     llm: Any,
     binary_info: dict[str, Any],
@@ -208,25 +500,17 @@ async def assess_with_llm(
             ],
         ).model_dump()
 
-    user_payload = {
-        "application": config.get("application"),
-        "analyst_context": config.get("analyst_context", ""),
-        "target_cve": config.get("target_cve"),
-        "binary": {
-            key: value
-            for key, value in binary_info.items()
-            if key not in {"strings"}
-        },
-        "component_candidates": component_candidates,
-        "cve_records": cve_lookup.get("records", []),
-        "ghidra_observations": {
-            "program_info": ghidra_evidence.get("program_info"),
-            "imports": ghidra_evidence.get("imports", {}),
-            "matched_strings": ghidra_evidence.get("matched_strings", []),
-            "decompiled_functions": ghidra_evidence.get("decompiled_functions", []),
-            "tool_calls": ghidra_evidence.get("tool_calls", []),
-        },
-    }
+    user_payload = _build_assessment_payload(
+        binary_info,
+        component_candidates,
+        cve_lookup,
+        ghidra_evidence,
+        config,
+    )
+    payload_text = _serialize_bounded_payload(
+        user_payload,
+        max(10000, int(config.get("max_assessment_payload_chars", 60000))),
+    )
 
     response = await llm.ainvoke(
         [
@@ -234,8 +518,9 @@ async def assess_with_llm(
             HumanMessage(
                 content=(
                     "Assess whether the selected CVE's vulnerable or fixed implementation "
-                    "is present in this binary. Return JSON only.\n\n"
-                    + json.dumps(user_payload, ensure_ascii=False, default=str)
+                    "is present in this binary. Return one JSON object only. The numeric "
+                    "confidence and limitations array must follow the required types.\n\n"
+                    + payload_text
                 )
             ),
         ]
