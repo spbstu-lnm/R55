@@ -17,6 +17,22 @@ class GhidraResultTests(unittest.TestCase):
         )
         self.assertEqual(result, {"sha256": "abc123"})
 
+    def test_function_entry_address_prefers_ghidra_function_info(self):
+        address = GhidraEvidenceCollector._function_entry_address(
+            {"name": "FUN_0151eeb8", "address": "0151eeb8"},
+            {"function": {"name": "FUN_0151eeb8", "address": "0151eeb8"}, "code": "return;"},
+            "0151eec4",
+        )
+        self.assertEqual(address, "0x0151eeb8")
+
+    def test_function_entry_address_reads_decompilation_reference(self):
+        address = GhidraEvidenceCollector._function_entry_address(
+            {},
+            {"function": {"name": "FUN_0151eeb8", "address": "0151eeb8"}, "code": "return;"},
+            "0151eec4",
+        )
+        self.assertEqual(address, "0x0151eeb8")
+
     def test_xref_source_address(self):
         address = GhidraEvidenceCollector._address_from(
             {
