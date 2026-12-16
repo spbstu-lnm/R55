@@ -62,12 +62,28 @@ def _normalize_address(value: str) -> str:
 
 
 def _observed_addresses(ghidra_evidence: dict[str, Any]) -> set[str]:
-    encoded = json.dumps(ghidra_evidence, ensure_ascii=False)
-    return {
-        _normalize_address(match)
-        for match in re.findall(r"\b(?:0x)?[0-9a-fA-F]{5,16}\b", encoded)
+    addresses: set[str] = set()
+    address_keys = {
+        "address", "from", "to", "entry", "entry_point", "entry_points",
+        "start_address", "body_start", "body_end", "function_address",
+        "from_address", "call_site", "min_address", "max_address", "image_base",
     }
 
+    def visit(value: Any, key_hint: str = "") -> None:
+        if isinstance(value, dict):
+            for key, child in value.items():
+                visit(child, str(key).casefold())
+        elif isinstance(value, list):
+            for child in value:
+                visit(child, key_hint)
+        elif isinstance(value, str):
+            if ("address" in key_hint or key_hint in address_keys) and re.fullmatch(
+                r"(?:0x)?[0-9a-fA-F]{5,16}", value
+            ):
+                addresses.add(_normalize_address(value))
+
+    visit(ghidra_evidence)
+    return addresses
 
 def validate_assessment(
     assessment: VulnerabilityAssessment,
