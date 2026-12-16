@@ -16,7 +16,7 @@ from .cve import lookup_cves
 from .extract import extract_binary
 from .fingerprints import identify_components
 from .ghidra import GhidraEvidenceCollector
-from .schemas import BSCAState
+from .schemas import BSCAState, VulnerabilityAssessment
 
 
 def _read_json(path: str) -> dict[str, Any]:
@@ -44,6 +44,41 @@ def _should_refine_assessment(state: BSCAState) -> bool:
     )
 
 
+def _llm_response_format(config: dict[str, Any]) -> dict[str, Any] | None:
+    """Build the JSON Schema response format supported by LM Studio."""
+    if not config.get("llm_json_mode", True):
+        return None
+    return {
+        "type": "json_schema",
+        "json_schema": {
+            "name": "vulnerability_assessment",
+            "schema": VulnerabilityAssessment.model_json_schema(),
+        },
+    }
+
+
+def _exception_details(exc: Exception) -> str:
+    """Preserve provider error details that may be omitted from str(exc)."""
+    details = str(exc)
+    body = getattr(exc, "body", None)
+    if body is not None and str(body) not in details:
+        details = f"{details}; body={body}"
+
+    response = getattr(exc, "response", None)
+    if response is not None:
+        status = getattr(response, "status_code", None)
+        try:
+            response_text = response.text
+        except Exception:
+            response_text = None
+        if status is not None:
+            details = f"{details}; http_status={status}"
+        if response_text and response_text not in details:
+            details = f"{details}; response={response_text[:2000]}"
+
+    return details[:4000]
+
+
 async def build_pipeline(
     config_path: str,
     fingerprints_path: str,
@@ -66,9 +101,9 @@ async def build_pipeline(
         max_retries=int(config.get("llm_max_retries", 0)),
         max_tokens=int(config.get("llm_max_output_tokens", 4096)),
     )
-    if config.get("llm_json_mode", True):
-        # LM Studio's OpenAI-compatible endpoint supports JSON-object response mode.
-        llm = llm.bind(response_format={"type": "json_object"})
+    response_format = _llm_response_format(config)
+    if response_format is not None:
+        llm = llm.bind(response_format=response_format)
 
     mcp_client = MultiServerMCPClient(
         {
@@ -144,7 +179,7 @@ async def build_pipeline(
                 state["config"],
             )
         except Exception as exc:
-            assessment_error = f"{type(exc).__name__}: {exc}"
+            assessment_error = f"{type(exc).__name__}: {_exception_details(exc)}"
             errors.append(f"LLM assessment: {assessment_error}")
             assessment = {
                 "status": "unknown",
