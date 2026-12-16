@@ -99,7 +99,7 @@ async def build_pipeline(
         temperature=0,
         timeout=int(config.get("llm_timeout_seconds", 180)),
         max_retries=int(config.get("llm_max_retries", 0)),
-        max_tokens=int(config.get("llm_max_output_tokens", 4096)),
+        max_tokens=int(config.get("llm_max_output_tokens", 8192)),
     )
     response_format = _llm_response_format(config)
     if response_format is not None:
