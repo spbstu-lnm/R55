@@ -24,6 +24,7 @@ class GhidraEvidenceCollector:
         self.tools = {tool.name: tool for tool in tools}
         self.initialization_error = initialization_error
         self.calls: list[dict[str, Any]] = []
+        self.decompilation_errors: list[dict[str, str]] = []
 
     @staticmethod
     def _decode_result(value: Any) -> Any:
@@ -264,7 +265,10 @@ class GhidraEvidenceCollector:
                         "callers": self._bound_result(callers, 3000),
                     }
                 )
-            except Exception:
+            except Exception as exc:
+                self.decompilation_errors.append(
+                    {"address": address, "error": f"{type(exc).__name__}: {exc}"}
+                )
                 continue
         return result
 
@@ -276,6 +280,7 @@ class GhidraEvidenceCollector:
         expected_sha256: str | None = None,
     ) -> dict[str, Any]:
         call_start = len(self.calls)
+        decompilation_error_start = len(self.decompilation_errors)
         ghidra_config = config.get("ghidra", {})
         batch_size = int(ghidra_config.get("functions_per_batch", 12))
         decompile_limit = int(ghidra_config.get("max_decompiled_functions", 4))
@@ -332,7 +337,7 @@ class GhidraEvidenceCollector:
                 except Exception:
                     pass
 
-        relevant_addresses: list[str] = []
+        xref_addresses: list[str] = []
         matched_strings: list[dict[str, Any]] = []
         xref_matches: list[dict[str, Any]] = []
         for item in string_items:
@@ -352,14 +357,15 @@ class GhidraEvidenceCollector:
                         for ref in self._items(xrefs):
                             ref_address = self._address_from(ref)
                             if ref_address:
-                                relevant_addresses.append(ref_address)
+                                xref_addresses.append(ref_address)
                         if not self._items(xrefs):
                             raw = json.dumps(xrefs, ensure_ascii=False)
-                            relevant_addresses.extend(_HEX_RE.findall(raw))
+                            xref_addresses.extend(_HEX_RE.findall(raw))
                     except Exception:
                         continue
 
         selected_functions: list[dict[str, Any]] = []
+        named_function_addresses: list[str] = []
         heuristic_terms = (
             "parse", "decode", "encode", "read", "write", "copy", "alloc",
             "process", "handle", "verify", "validate", "check", "load", "init",
@@ -373,9 +379,23 @@ class GhidraEvidenceCollector:
             )
             if address and (name_match or heuristic_match):
                 selected_functions.append(item)
-                relevant_addresses.append(address)
+                if name_match:
+                    named_function_addresses.append(address)
 
-        relevant_addresses = list(dict.fromkeys(relevant_addresses))
+        # Explicit function address hints and name matches must be tried before
+        # broad Xref-derived candidates; otherwise the decompilation limit can
+        # be exhausted before the CVE-specific targets are reached.
+        address_hints: list[str] = []
+        for value in ghidra_config.get("function_address_hints", []):
+            raw_address = str(value).strip()
+            if _ADDRESS_RE.fullmatch(raw_address):
+                address_hints.append(
+                    raw_address if raw_address.lower().startswith("0x") else f"0x{raw_address}"
+                )
+
+        relevant_addresses = list(dict.fromkeys(
+            address_hints + named_function_addresses + xref_addresses
+        ))
         decompiled = await self._decompile_addresses(
             relevant_addresses, decompile_limit, max_function_chars
         )
@@ -393,5 +413,6 @@ class GhidraEvidenceCollector:
                 isinstance(functions_page, dict) and functions_page.get("has_more")
             ),
             "tool_calls": list(self.calls[call_start:]),
+            "decompilation_errors": self.decompilation_errors[decompilation_error_start:],
             "available_tools": sorted(self.tools),
         }
