@@ -190,6 +190,10 @@ class AssessmentPayloadTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "empty content"):
             _extract_json("   ")
 
+    def test_truncated_model_json_is_reported(self):
+        with self.assertRaisesRegex(ValueError, "incomplete or invalid JSON"):
+            _extract_json('{"status": "unknown", "confidence": 0.1')
+
     def test_qualitative_confidence_is_rejected_by_schema(self):
         with self.assertRaises(Exception):
             VulnerabilityAssessment.model_validate({
