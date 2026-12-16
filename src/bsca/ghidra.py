@@ -70,7 +70,31 @@ class GhidraEvidenceCollector:
                     return address
         return None
 
-    async def _decompile_addresses(self, addresses: list[str], limit: int) -> list[dict[str, Any]]:
+    @staticmethod
+    def _bound_result(value: Any, max_chars: int, depth: int = 0) -> Any:
+        if depth > 8:
+            return "[nested result omitted]"
+        if isinstance(value, str):
+            return value if len(value) <= max_chars else value[:max_chars] + "\\n[TRUNCATED]"
+        if isinstance(value, dict):
+            return {
+                str(key): GhidraEvidenceCollector._bound_result(
+                    child,
+                    max_chars if str(key).casefold() in {"code", "pseudocode", "decompilation", "text"} else min(max_chars, 2000),
+                    depth + 1,
+                )
+                for key, child in value.items()
+            }
+        if isinstance(value, list):
+            return [
+                GhidraEvidenceCollector._bound_result(child, max_chars, depth + 1)
+                for child in value[:100]
+            ]
+        return value
+
+    async def _decompile_addresses(
+        self, addresses: list[str], limit: int, max_chars: int
+    ) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         seen: set[str] = set()
         for address in addresses:
@@ -85,8 +109,8 @@ class GhidraEvidenceCollector:
                 result.append(
                     {
                         "address": address,
-                        "function": function,
-                        "decompilation": pseudocode,
+                        "function": self._bound_result(function, max_chars),
+                        "decompilation": self._bound_result(pseudocode, max_chars),
                     }
                 )
             except Exception as exc:
@@ -109,7 +133,8 @@ class GhidraEvidenceCollector:
         call_start = len(self.calls)
         ghidra_config = config.get("ghidra", {})
         batch_size = int(ghidra_config.get("functions_per_batch", 12))
-        decompile_limit = int(ghidra_config.get("max_decompiled_functions", 8))
+        decompile_limit = int(ghidra_config.get("max_decompiled_functions", 4))
+        max_function_chars = int(ghidra_config.get("max_function_chars", 6000))
 
         program = await self.call("get_program_info")
         functions_page = await self.call(
@@ -126,6 +151,29 @@ class GhidraEvidenceCollector:
         # Component fingerprint markers are also used as search terms, never as conclusions.
         for candidate in component_candidates:
             string_hints.extend(str(x).casefold() for x in candidate.get("matched_strings", []))
+
+        # Query the server-side filters as well as the first string page so relevant markers
+        # are not missed merely because they occur after the first page in a large binary.
+        for hint in string_hints:
+            if hint:
+                try:
+                    filtered = await self.call(
+                        "list_strings", {"offset": 0, "limit": 100, "filter": hint}
+                    )
+                    string_items.extend(self._items(filtered))
+                except Exception:
+                    pass
+
+        # Search function names server-side; the ordinary list page remains the fallback.
+        for hint in function_hints:
+            if hint:
+                try:
+                    searched = await self.call(
+                        "search_functions_by_name", {"query": hint, "offset": 0, "limit": 100}
+                    )
+                    function_items.extend(self._items(searched))
+                except Exception:
+                    pass
 
         relevant_addresses: list[str] = []
         matched_strings: list[dict[str, Any]] = []
@@ -171,7 +219,9 @@ class GhidraEvidenceCollector:
                 relevant_addresses.append(address)
 
         relevant_addresses = list(dict.fromkeys(relevant_addresses))
-        decompiled = await self._decompile_addresses(relevant_addresses, decompile_limit)
+        decompiled = await self._decompile_addresses(
+            relevant_addresses, decompile_limit, max_function_chars
+        )
 
         return {
             "program_info": program,
