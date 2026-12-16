@@ -20,7 +20,9 @@ Rules:
 - Distinguish vulnerable code presence, fixed code presence, and reachability.
 - A backport can contain a fix despite an old version label.
 - If the relevant code or enough context is missing, return status "unknown".
-- Use only evidence addresses that appear in the supplied Ghidra observations.
+- Every decisive evidence item must use the exact function entry address of a decompiled function.
+- Every decisive evidence item must include an excerpt copied verbatim from that function's decompilation.
+- Do not cite Xrefs alone as proof of the vulnerable/fixed implementation; use them to explain references/reachability only.
 - Do not call a function reachable merely because it exists; require call/reference evidence.
 - Return one JSON object with keys: status, confidence, vulnerable_code_present,
   fixed_code_present, reachable, summary, reasoning, evidence, limitations,
@@ -61,6 +63,38 @@ def _normalize_address(value: str) -> str:
     return value.lower().removeprefix("0x")
 
 
+def _normalize_code(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def _decompiled_code_map(ghidra_evidence: dict[str, Any]) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for entry in ghidra_evidence.get("decompiled_functions", []):
+        if not isinstance(entry, dict):
+            continue
+        address = entry.get("address")
+        if not isinstance(address, str):
+            function = entry.get("function")
+            if isinstance(function, dict):
+                address = function.get("address")
+        if not isinstance(address, str):
+            continue
+
+        decompilation = entry.get("decompilation")
+        code: str | None = None
+        if isinstance(decompilation, str):
+            code = decompilation
+        elif isinstance(decompilation, dict):
+            for key in ("code", "pseudocode", "decompilation"):
+                candidate = decompilation.get(key)
+                if isinstance(candidate, str):
+                    code = candidate
+                    break
+        if code:
+            result[_normalize_address(address)] = code
+    return result
+
+
 def _observed_addresses(ghidra_evidence: dict[str, Any]) -> set[str]:
     addresses: set[str] = set()
     address_keys = {
@@ -90,6 +124,7 @@ def validate_assessment(
     ghidra_evidence: dict[str, Any],
 ) -> VulnerabilityAssessment:
     observed = _observed_addresses(ghidra_evidence)
+    code_by_function = _decompiled_code_map(ghidra_evidence)
     validated_evidence = []
     invalid_addresses: list[str] = []
 
@@ -97,6 +132,14 @@ def validate_assessment(
         if item.address:
             address = _normalize_address(item.address)
             if address not in observed:
+                invalid_addresses.append(item.address)
+                continue
+            if address not in code_by_function:
+                invalid_addresses.append(item.address)
+                continue
+            observed_code = _normalize_code(code_by_function[address])
+            excerpt = _normalize_code(item.excerpt or "")
+            if not excerpt or excerpt not in observed_code:
                 invalid_addresses.append(item.address)
                 continue
             item.address = f"0x{address}"
