@@ -93,12 +93,14 @@ Add reusable component fingerprints to `config/components.json`. PE file/product
       "ecosystem": "native",
       "match_any_strings": ["example-library copyright marker"],
       "match_any_imports": ["example_init"],
+      "match_any_libraries": ["libexample.so"],
       "match_any_metadata": ["ProductName=Example Library"],
       "version_signatures": [
         {
           "version": "1.2.3",
           "strings": ["Example Library 1.2.3"],
           "imports": [],
+          "libraries": [],
           "metadata": ["ProductVersion=1.2.3"],
           "require_all": true
         }
