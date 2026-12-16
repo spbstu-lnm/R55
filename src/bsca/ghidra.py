@@ -19,6 +19,23 @@ class GhidraEvidenceCollector:
         self.tools = {tool.name: tool for tool in tools}
         self.calls: list[dict[str, Any]] = []
 
+    @staticmethod
+    def _decode_result(value: Any) -> Any:
+        if isinstance(value, str):
+            try:
+                return json.loads(value)
+            except ValueError:
+                return value
+        if isinstance(value, dict) and isinstance(value.get("content"), list):
+            for block in value["content"]:
+                text = block.get("text") if isinstance(block, dict) else None
+                if isinstance(text, str):
+                    try:
+                        return json.loads(text)
+                    except ValueError:
+                        continue
+        return value
+
     async def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
         tool = self.tools.get(name)
         if tool is None:
@@ -32,7 +49,7 @@ class GhidraEvidenceCollector:
             raise RuntimeError(f"Required GhidraMCP tool is not available: {name}")
         args = arguments or {}
         try:
-            result = await tool.ainvoke(args)
+            result = self._decode_result(await tool.ainvoke(args))
         except Exception as exc:
             self.calls.append(
                 {
