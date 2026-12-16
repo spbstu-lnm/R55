@@ -6,7 +6,8 @@
   "max_refinement_iterations": 2,
   "ghidra": {
     "functions_per_batch": 12,
-    "max_decompiled_functions": 8,
+    "max_decompiled_functions": 4,
+    "max_function_chars": 6000,
     "string_hints": [],
     "function_name_hints": []
   }
