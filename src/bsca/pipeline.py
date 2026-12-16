@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+from langchain_mcp_adapters.client import MultiServerMCPClient
+from langchain_openai import ChatOpenAI
+from langgraph.graph import END, START, StateGraph
+
+from .assessment import assess_with_llm
+from .cve import lookup_cves
+from .extract import extract_binary
+from .fingerprints import identify_components
+from .ghidra import GhidraEvidenceCollector
+from .schemas import BSCAState
+
+
+def _read_json(path: str) -> dict[str, Any]:
+    with open(path, "r", encoding="utf-8") as stream:
+        value = json.load(stream)
+    if not isinstance(value, dict):
+        raise ValueError(f"Expected a JSON object in {path}")
+    return value
+
+
+async def build_pipeline(
+    config_path: str,
+    fingerprints_path: str,
+) -> tuple[Any, Any]:
+    load_dotenv()
+    config = _read_json(config_path)
+    fingerprint_config = _read_json(fingerprints_path)
+
+    base_url = os.getenv("LMSTUDIO_BASE_URL", "http://127.0.0.1:1234/v1")
+    model_name = os.getenv("LMSTUDIO_MODEL", "local-model")
+    api_key = os.getenv("LMSTUDIO_API_KEY", "lm-studio")
+    ghidra_url = os.getenv("GHIDRA_MCP_URL", "http://127.0.0.1:8081/mcp")
+
+    llm = ChatOpenAI(
+        model=model_name,
+        base_url=base_url,
+        api_key=api_key,
+        temperature=0,
+        timeout=180,
+        max_retries=1,
+    )
+
+    mcp_client = MultiServerMCPClient(
+        {
+            "ghidra": {
+                "transport": "http",
+                "url": ghidra_url,
+            }
+        }
+    )
+    mcp_tools = await mcp_client.get_tools()
+    collector = GhidraEvidenceCollector(mcp_client, mcp_tools)
+
+    async def extract_node(state: BSCAState) -> dict[str, Any]:
+        return {"binary_info": extract_binary(state["binary_path"]), "errors": []}
+
+    async def identify_node(state: BSCAState) -> dict[str, Any]:
+        candidates = identify_components(
+            state["binary_info"],
+            state["fingerprint_config"],
+        )
+        return {"component_candidates": candidates}
+
+    async def cve_node(state: BSCAState) -> dict[str, Any]:
+        result = await lookup_cves(
+            state.get("component_candidates", []),
+            state.get("config", {}).get("target_cve"),
+        )
+        return {"cve_lookup": result}
+
+    async def ghidra_node(state: BSCAState) -> dict[str, Any]:
+        try:
+            evidence = await collector.collect(
+                state["config"],
+                state.get("component_candidates", []),
+                offset=state.get("ghidra_offset", 0),
+            )
+            return {"ghidra_evidence": evidence}
+        except Exception as exc:
+            errors = list(state.get("errors", []))
+            errors.append(f"GhidraMCP: {type(exc).__name__}: {exc}")
+            return {
+                "ghidra_evidence": {
+                    "status": "unavailable",
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "tool_calls": list(collector.calls),
+                    "decompiled_functions": [],
+                },
+                "errors": errors,
+            }
+
+    async def assessment_node(state: BSCAState) -> dict[str, Any]:
+        iteration = state.get("refinement_iteration", 0) + 1
+        try:
+            assessment = await assess_with_llm(
+                llm,
+                state["binary_info"],
+                state.get("component_candidates", []),
+                state.get("cve_lookup", {}),
+                state.get("ghidra_evidence", {}),
+                state["config"],
+            )
+        except Exception as exc:
+            assessment = {
+                "status": "unknown",
+                "confidence": 0.0,
+                "vulnerable_code_present": None,
+                "fixed_code_present": None,
+                "reachable": None,
+                "summary": "LLM assessment failed; no vulnerability verdict was produced.",
+                "reasoning": "",
+                "evidence": [],
+                "limitations": [f"{type(exc).__name__}: {exc}"],
+                "search_signature": None,
+            }
+        return {"assessment": assessment, "refinement_iteration": iteration}
+
+    async def refine_node(state: BSCAState) -> dict[str, Any]:
+        previous = state.get("ghidra_evidence", {})
+        next_offset = int(previous.get("next_offset", state.get("ghidra_offset", 0)))
+        evidence = await collector.collect(
+            state["config"],
+            state.get("component_candidates", []),
+            offset=next_offset,
+        )
+        prior_functions = list(previous.get("decompiled_functions", []))
+        known = {item.get("address") for item in prior_functions}
+        new_functions = [
+            item for item in evidence.get("decompiled_functions", [])
+            if item.get("address") not in known
+        ]
+        merged = dict(previous)
+        merged["function_page"] = evidence.get("function_page", [])
+        merged["decompiled_functions"] = prior_functions + new_functions
+        merged["next_offset"] = evidence.get("next_offset", next_offset)
+        merged["has_more_functions"] = evidence.get("has_more_functions", False)
+        merged["tool_calls"] = list(previous.get("tool_calls", [])) + evidence.get("tool_calls", [])
+        merged["matched_strings"] = list(previous.get("matched_strings", [])) + evidence.get("matched_strings", [])
+        return {
+            "ghidra_evidence": merged,
+            "ghidra_offset": next_offset,
+        }
+
+    def should_refine(state: BSCAState) -> str:
+        assessment = state.get("assessment", {})
+        evidence = state.get("ghidra_evidence", {})
+        iteration = state.get("refinement_iteration", 0)
+        max_iterations = int(state.get("config", {}).get("max_refinement_iterations", 2))
+        has_more = bool(evidence.get("has_more_functions"))
+        return "refine" if (
+            assessment.get("status") == "unknown"
+            and has_more
+            and iteration <= max_iterations
+            and evidence.get("status") != "unavailable"
+        ) else "report"
+
+    async def report_node(state: BSCAState) -> dict[str, Any]:
+        report = {
+            "schema_version": 1,
+            "generated_at": datetime.now(timezone.utc).isoformat(),
+            "binary": state.get("binary_info", {}),
+            "application": state.get("config", {}).get("application"),
+            "target_cve": state.get("config", {}).get("target_cve"),
+            "component_candidates": state.get("component_candidates", []),
+            "cve_lookup": state.get("cve_lookup", {}),
+            "ghidra": state.get("ghidra_evidence", {}),
+            "assessment": state.get("assessment", {
+                "status": "unknown",
+                "summary": "Assessment was not completed.",
+            }),
+            "errors": state.get("errors", []),
+            "iterations": state.get("refinement_iteration", 0),
+        }
+        output_dir = Path(state.get("output_path", "reports"))
+        output_dir.mkdir(parents=True, exist_ok=True)
+        sha = state.get("binary_info", {}).get("sha256", "unknown")
+        destination = output_dir / f"{sha}.json"
+        destination.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2, default=str),
+            encoding="utf-8",
+        )
+        return {"report": report, "output_path": str(destination)}
+
+    graph = StateGraph(BSCAState)
+    graph.add_node("extract", extract_node)
+    graph.add_node("identify", identify_node)
+    graph.add_node("cve_lookup", cve_node)
+    graph.add_node("ghidra", ghidra_node)
+    graph.add_node("assess", assessment_node)
+    graph.add_node("refine", refine_node)
+    graph.add_node("report", report_node)
+
+    graph.add_edge(START, "extract")
+    graph.add_edge("extract", "identify")
+    graph.add_edge("identify", "cve_lookup")
+    graph.add_edge("cve_lookup", "ghidra")
+    graph.add_edge("ghidra", "assess")
+    graph.add_conditional_edges(
+        "assess",
+        should_refine,
+        {"refine": "refine", "report": "report"},
+    )
+    graph.add_edge("refine", "assess")
+    graph.add_edge("report", END)
+
+    return graph.compile(), mcp_client
