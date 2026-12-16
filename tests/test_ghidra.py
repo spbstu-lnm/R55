@@ -98,6 +98,33 @@ class GhidraResultTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "MCP tool returned an error"):
             GhidraEvidenceCollector._decode_result(message)
 
+
+    def test_decode_tool_error_content_block(self):
+        with self.assertRaisesRegex(RuntimeError, "FUNCTION_NOT_FOUND"):
+            GhidraEvidenceCollector._decode_result(
+                [{
+                    "type": "text",
+                    "text": (
+                        "Error executing tool get_function_by_address: "
+                        "[FUNCTION_NOT_FOUND] No function at address"
+                    ),
+                }]
+            )
+
+    def test_decode_nested_tool_error_content_block(self):
+        with self.assertRaisesRegex(RuntimeError, "FUNCTION_NOT_FOUND"):
+            GhidraEvidenceCollector._decode_result(
+                {
+                    "content": [{
+                        "type": "text",
+                        "text": (
+                            "Error executing tool decompile_function_by_address: "
+                            "[FUNCTION_NOT_FOUND] No function at address"
+                        ),
+                    }]
+                }
+            )
+
     def test_function_entry_address_prefers_ghidra_function_info(self):
         address = GhidraEvidenceCollector._function_entry_address(
             {"name": "FUN_0151eeb8", "address": "0151eeb8"},
