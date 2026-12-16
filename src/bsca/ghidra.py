@@ -7,7 +7,7 @@ from typing import Any
 from langchain_mcp_adapters.client import MultiServerMCPClient
 
 
-_ADDRESS_RE = re.compile(r"^(?:0x)?[0-9a-fA-F]{5,16}$")
+_ADDRESS_RE = re.compile(r"^(?:0x)?[0-9a-fA-F]{1,16}$")
 _HEX_RE = re.compile(r"0x[0-9a-fA-F]{5,16}")
 
 
@@ -168,15 +168,8 @@ class GhidraEvidenceCollector:
                         "decompilation": self._bound_result(pseudocode, max_chars),
                     }
                 )
-            except Exception as exc:
-                self.calls.append(
-                    {
-                        "tool": "decompile_function_by_address",
-                        "arguments": {"address": address},
-                        "status": "error",
-                        "error": f"{type(exc).__name__}: {exc}",
-                    }
-                )
+            except Exception:
+                continue
         return result
 
     async def collect(
@@ -267,15 +260,8 @@ class GhidraEvidenceCollector:
                         if not self._items(xrefs):
                             raw = json.dumps(xrefs, ensure_ascii=False)
                             relevant_addresses.extend(_HEX_RE.findall(raw))
-                    except Exception as exc:
-                        self.calls.append(
-                            {
-                                "tool": "get_xrefs_to",
-                                "arguments": {"address": address},
-                                "status": "error",
-                                "error": f"{type(exc).__name__}: {exc}",
-                            }
-                        )
+                    except Exception:
+                        continue
 
         selected_functions: list[dict[str, Any]] = []
         heuristic_terms = (
