@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "application": null,
+  "target_cve": null,
+  "analyst_context": "",
+  "max_refinement_iterations": 2,
+  "ghidra": {
+    "functions_per_batch": 12,
+    "max_decompiled_functions": 8,
+    "string_hints": [],
+    "function_name_hints": []
+  }
+}
