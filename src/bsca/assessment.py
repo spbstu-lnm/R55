@@ -60,7 +60,11 @@ def _extract_json(text: str) -> dict[str, Any]:
 
 
 def _normalize_address(value: str) -> str:
-    return value.lower().removeprefix("0x")
+    raw = value.strip().lower().removeprefix("0x")
+    try:
+        return format(int(raw, 16), "x")
+    except ValueError:
+        return raw
 
 
 def _normalize_code(value: str) -> str:
@@ -112,7 +116,7 @@ def _observed_addresses(ghidra_evidence: dict[str, Any]) -> set[str]:
                 visit(child, key_hint)
         elif isinstance(value, str):
             if ("address" in key_hint or key_hint in address_keys) and re.fullmatch(
-                r"(?:0x)?[0-9a-fA-F]{5,16}", value
+                r"(?:0x)?[0-9a-fA-F]{1,16}", value
             ):
                 addresses.add(_normalize_address(value))
 
