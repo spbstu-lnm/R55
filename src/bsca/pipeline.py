@@ -64,6 +64,7 @@ async def build_pipeline(
         temperature=0,
         timeout=int(config.get("llm_timeout_seconds", 180)),
         max_retries=int(config.get("llm_max_retries", 0)),
+        max_tokens=int(config.get("llm_max_output_tokens", 4096)),
     )
     if config.get("llm_json_mode", True):
         # LM Studio's OpenAI-compatible endpoint supports JSON-object response mode.
