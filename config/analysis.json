@@ -1,14 +1,23 @@
 {
   "schema_version": 1,
-  "application": null,
-  "target_cve": null,
-  "analyst_context": "",
-  "max_refinement_iterations": 2,
+  "application": "Telegram 13.2.2",
+  "target_cve": "CVE-2025-7458",
+  "analyst_context": "Authoritative advisory: SQLite integer overflow in sqlite3KeyInfoFromExprList, affecting SQLite 3.39.2 through 3.41.1. Upstream fix is SQLite check-in 12ad822d9b827777 from 2023-03-16 (released in SQLite 3.42.0).\n\nThe upstream patch modifies src/where.c in wherePathSolver(): in the WHERE_DISTINCTBY path, after assigning pWInfo->nOBSat = pFrom->isOrdered, if pWInfo->pSelect->pOrderBy is non-null and nOBSat exceeds pSelect->pOrderBy->nExpr, nOBSat is clamped to pOrderBy->nExpr.\n\nThe upstream regression tests exercise SELECT DISTINCT queries where the result-set expression count exceeds the ORDER BY expression count.\n\nInvestigate whether Ghidra functions FUN_0151eeb8 and FUN_0151f4e0 implement the affected control/data flow. Their names are Ghidra-generated and do not identify their source-level function by themselves.\n\nDo not treat the reported addition at structure offset 0x12c as proof of CVE-2025-7458. Compare its operands, signedness, bounds, and data flow with the upstream nOBSat clamp.\n\nDo not claim a heap buffer overflow from integer wraparound alone. The CVE advisory describes denial of service or disclosure of process memory; support any stronger impact only with direct evidence.\n\nCheck the SQLite version separately. Presence of sqlite_version/sqlite_master strings identifies SQLite functionality, not a release number. Consider vendor backports before concluding affected status.",
+  "max_refinement_iterations": 3,
   "ghidra": {
-    "functions_per_batch": 12,
-    "max_decompiled_functions": 4,
-    "max_function_chars": 6000,
-    "string_hints": [],
-    "function_name_hints": []
+    "functions_per_batch": 20,
+    "max_decompiled_functions": 8,
+    "max_function_chars": 10000,
+    "string_hints": [
+      "too many terms in ORDER BY clause",
+      "sqlite_master",
+      "sqlite_rename_table",
+      "sqlite_version"
+    ],
+    "function_name_hints": [
+      "FUN_0151eeb8",
+      "FUN_0151f4e0",
+      "sqlite3KeyInfoFromExprList"
+    ]
   }
 }
