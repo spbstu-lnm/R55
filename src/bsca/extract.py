@@ -32,6 +32,32 @@ def _pe_metadata(data: bytes) -> dict[str, Any]:
     pe = pefile.PE(data=data, fast_load=False)
     imports: list[str] = []
     libraries: list[str] = []
+    version_metadata: dict[str, str] = {}
+
+    for version_info in getattr(pe, "VS_FIXEDFILEINFO", []) or []:
+        file_ms = version_info.FileVersionMS
+        file_ls = version_info.FileVersionLS
+        product_ms = version_info.ProductVersionMS
+        product_ls = version_info.ProductVersionLS
+        version_metadata["FileVersion"] = (
+            f"{file_ms >> 16}.{file_ms & 0xFFFF}."
+            f"{file_ls >> 16}.{file_ls & 0xFFFF}"
+        )
+        version_metadata["ProductVersion"] = (
+            f"{product_ms >> 16}.{product_ms & 0xFFFF}."
+            f"{product_ls >> 16}.{product_ls & 0xFFFF}"
+        )
+
+    for version_info in getattr(pe, "FileInfo", []) or []:
+        if getattr(version_info, "Key", b"") not in (b"StringFileInfo", "StringFileInfo"):
+            continue
+        for table in getattr(version_info, "StringTable", []) or []:
+            for key, value in getattr(table, "entries", {}).items():
+                if isinstance(key, bytes):
+                    key = key.decode("utf-8", errors="replace")
+                if isinstance(value, bytes):
+                    value = value.decode("utf-8", errors="replace")
+                version_metadata[str(key)] = str(value).rstrip("\\x00")
     for entry in getattr(pe, "DIRECTORY_ENTRY_IMPORT", []):
         library = entry.dll.decode("utf-8", errors="replace")
         libraries.append(library)
@@ -52,6 +78,7 @@ def _pe_metadata(data: bytes) -> dict[str, Any]:
         "sections": [section.Name.rstrip(b"\x00").decode("ascii", errors="replace") for section in pe.sections],
         "imports": _unique(imports, 2000),
         "libraries": _unique(libraries, 500),
+        "version_metadata": version_metadata,
     }
     pe.close()
     return result
