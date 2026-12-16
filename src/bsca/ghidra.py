@@ -41,6 +41,8 @@ class GhidraEvidenceCollector:
             for block in value:
                 text = block.get("text") if isinstance(block, dict) else None
                 if isinstance(text, str):
+                    if text.startswith("Error executing tool"):
+                        raise RuntimeError(f"GhidraMCP tool execution failed: {text}")
                     parsed = GhidraEvidenceCollector._decode_result(text)
                     if parsed is not text:
                         decoded.append(parsed)
@@ -236,26 +238,32 @@ class GhidraEvidenceCollector:
         self, addresses: list[str], limit: int, max_chars: int
     ) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
-        seen: set[str] = set()
+        seen_requests: set[str] = set()
+        seen_functions: set[str] = set()
         for address in addresses:
-            if address in seen or len(result) >= limit:
+            if address in seen_requests or len(result) >= limit:
                 continue
-            seen.add(address)
+            seen_requests.add(address)
             try:
                 function = await self.call("get_function_by_address", {"address": address})
                 pseudocode = await self.call(
                     "decompile_function_by_address", {"address": address}
                 )
+                entry_address = self._function_entry_address(function, pseudocode, address)
+                normalized_entry = entry_address.casefold()
+                if normalized_entry in seen_functions:
+                    continue
+                seen_functions.add(normalized_entry)
+
                 callers: Any = {"status": "unavailable"}
                 try:
                     callers = await self.call(
                         "get_function_calls",
-                        {"address": address, "direction": "callers", "offset": 0, "limit": 100},
+                        {"address": entry_address, "direction": "callers", "offset": 0, "limit": 100},
                     )
                 except Exception:
                     # Reachability can remain unknown when the MCP server lacks this tool.
                     pass
-                entry_address = self._function_entry_address(function, pseudocode, address)
                 result.append(
                     {
                         "address": entry_address,
@@ -271,7 +279,6 @@ class GhidraEvidenceCollector:
                 )
                 continue
         return result
-
     async def collect(
         self,
         config: dict[str, Any],
