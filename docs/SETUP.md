@@ -82,7 +82,7 @@ Edit `config/analysis.json`:
 - `ghidra.string_hints` and `ghidra.function_name_hints`: public advisory terms that can guide string/Xref/function selection.
 - `max_refinement_iterations`: maximum additional Ghidra batches requested when the first assessment is inconclusive.
 
-Add reusable component fingerprints to `config/components.json`. Example schema:
+Add reusable component fingerprints to `config/components.json`. PE file/product version resource fields (such as `FileVersion`, `ProductVersion`, `ProductName`, and `CompanyName`) are extracted when present and can be matched through `match_any_metadata` or a version signature's `metadata` array. Example schema:
 
 ```json
 {
@@ -93,11 +93,13 @@ Add reusable component fingerprints to `config/components.json`. Example schema:
       "ecosystem": "native",
       "match_any_strings": ["example-library copyright marker"],
       "match_any_imports": ["example_init"],
+      "match_any_metadata": ["ProductName=Example Library"],
       "version_signatures": [
         {
           "version": "1.2.3",
           "strings": ["Example Library 1.2.3"],
           "imports": [],
+          "metadata": ["ProductVersion=1.2.3"],
           "require_all": true
         }
       ]
