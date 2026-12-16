@@ -24,6 +24,7 @@ class AssessmentValidationTests(unittest.TestCase):
                         kind="decompilation",
                         address="00401000",
                         description="Function contains the relevant unchecked operation.",
+                        excerpt="return 1;",
                     )
                 ],
             ),
@@ -44,6 +45,27 @@ class AssessmentValidationTests(unittest.TestCase):
                         kind="decompilation",
                         address="0xdeadbeef",
                         description="Unobserved address.",
+                        excerpt="return 1;",
+                    )
+                ],
+            ),
+            self.ghidra,
+        )
+        self.assertEqual(result.status, "unknown")
+
+    def test_excerpt_must_match_decompilation(self):
+        result = validate_assessment(
+            VulnerabilityAssessment(
+                status="vulnerable",
+                confidence=0.8,
+                vulnerable_code_present=True,
+                summary="Claimed an unobserved code excerpt.",
+                evidence=[
+                    EvidenceItem(
+                        kind="decompilation",
+                        address="00401000",
+                        description="Excerpt is fabricated.",
+                        excerpt="strcpy(dst, src);",
                     )
                 ],
             ),
@@ -63,6 +85,7 @@ class AssessmentValidationTests(unittest.TestCase):
                         kind="decompilation",
                         address="00401000",
                         description="A function was inspected.",
+                        excerpt="return 1;",
                     )
                 ],
             ),
