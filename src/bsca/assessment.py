@@ -167,6 +167,7 @@ async def assess_with_llm(
         "cve_records": cve_lookup.get("records", []),
         "ghidra_observations": {
             "program_info": ghidra_evidence.get("program_info"),
+            "imports": ghidra_evidence.get("imports", {}),
             "matched_strings": ghidra_evidence.get("matched_strings", []),
             "decompiled_functions": ghidra_evidence.get("decompiled_functions", []),
             "tool_calls": ghidra_evidence.get("tool_calls", []),
