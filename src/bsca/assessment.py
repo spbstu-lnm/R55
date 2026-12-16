@@ -65,7 +65,7 @@ def _observed_addresses(ghidra_evidence: dict[str, Any]) -> set[str]:
     encoded = json.dumps(ghidra_evidence, ensure_ascii=False)
     return {
         _normalize_address(match)
-        for match in re.findall(r"\\b(?:0x)?[0-9a-fA-F]{5,16}\\b", encoded)
+        for match in re.findall(r"\b(?:0x)?[0-9a-fA-F]{5,16}\b", encoded)
     }
 
 
