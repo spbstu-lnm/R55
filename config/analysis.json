@@ -32,5 +32,5 @@
   "max_assessment_functions": 6,
   "max_assessment_function_chars": 10000,
   "max_assessment_code_chars": 24000,
-  "llm_max_output_tokens": 4096
+  "llm_max_output_tokens": 8192
 }
