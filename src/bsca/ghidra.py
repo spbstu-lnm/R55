@@ -31,7 +31,18 @@ class GhidraEvidenceCollector:
         if tool is None:
             raise RuntimeError(f"Required GhidraMCP tool is not available: {name}")
         args = arguments or {}
-        result = await tool.ainvoke(args)
+        try:
+            result = await tool.ainvoke(args)
+        except Exception as exc:
+            self.calls.append(
+                {
+                    "tool": name,
+                    "arguments": args,
+                    "status": "error",
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+            )
+            raise
         self.calls.append({"tool": name, "arguments": args, "status": "ok"})
         return result
 
@@ -197,6 +208,7 @@ class GhidraEvidenceCollector:
 
         relevant_addresses: list[str] = []
         matched_strings: list[dict[str, Any]] = []
+        xref_matches: list[dict[str, Any]] = []
         for item in string_items:
             text = str(item.get("value", item.get("string", item.get("text", ""))))
             if string_hints and any(hint in text.casefold() for hint in string_hints):
@@ -205,6 +217,12 @@ class GhidraEvidenceCollector:
                 if address:
                     try:
                         xrefs = await self.call("get_xrefs_to", {"address": address})
+                        xref_matches.append(
+                            {
+                                "target_address": address,
+                                "references": self._bound_result(xrefs, 3000),
+                            }
+                        )
                         for ref in self._items(xrefs):
                             ref_address = self._address_from(ref)
                             if ref_address:
@@ -248,6 +266,8 @@ class GhidraEvidenceCollector:
             "function_page": function_items,
             "imports": imports,
             "matched_strings": matched_strings[:100],
+            "matched_functions": selected_functions[:100],
+            "xref_matches": xref_matches[:100],
             "decompiled_functions": decompiled,
             "next_offset": offset + len(function_items),
             "has_more_functions": bool(
