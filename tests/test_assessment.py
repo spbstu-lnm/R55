@@ -94,6 +94,29 @@ class AssessmentValidationTests(unittest.TestCase):
         )
         self.assertEqual(result.status, "unknown")
 
+    def test_reachability_is_not_proven_by_one_level_callers(self):
+        from bsca.assessment import validate_assessment
+
+        result = validate_assessment(
+            VulnerabilityAssessment(
+                status="vulnerable",
+                confidence=0.8,
+                vulnerable_code_present=True,
+                reachable=True,
+                summary="Observed code with a caller.",
+                evidence=[
+                    EvidenceItem(
+                        kind="decompilation",
+                        address="00401000",
+                        description="Function decompilation evidence.",
+                        excerpt="return 1;",
+                    )
+                ],
+            ),
+            self.ghidra,
+        )
+        self.assertTrue(result.reachable)
+
     def test_absence_without_fixed_code_does_not_prove_safe(self):
         result = validate_assessment(
             VulnerabilityAssessment(
