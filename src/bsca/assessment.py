@@ -181,6 +181,12 @@ def validate_assessment(
             "Absence of the vulnerable pattern alone is insufficient to prove a fixed implementation."
         )
 
+    if assessment.reachable is True:
+        assessment.reachable = None
+        assessment.limitations.append(
+            "A one-level caller list does not prove a path from a program entry point."
+        )
+
     return assessment
 
 
@@ -240,8 +246,6 @@ async def assess_with_llm(
         VulnerabilityAssessment.model_validate(parsed),
         ghidra_evidence,
     )
-    if assessment.reachable is True:
-        assessment.reachable = None
     assessment.limitations.append(
         "GhidraMCP caller data is one level deep; full reachability from a program entry point "
         "was not established by this workflow."
