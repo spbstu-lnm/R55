@@ -48,6 +48,7 @@ class BSCAState(TypedDict, total=False):
     ghidra_offset: int
     refinement_iteration: int
     assessment: dict[str, Any]
+    assessment_error: str | None
     report: dict[str, Any]
     output_path: str
     errors: list[str]
