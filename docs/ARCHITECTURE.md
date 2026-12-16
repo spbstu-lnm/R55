@@ -40,7 +40,7 @@ The LangGraph `BSCAState` is a TypedDict shared between nodes:
 1. **extract** computes the file hash and extracts PE/ELF metadata, imports and printable strings. It does not use the LLM.
 2. **identify** applies the configured component fingerprints. A component candidate is emitted only when at least one configured marker matches. Version candidates require a matching version signature; the pipeline never guesses a version from a broad affected range.
 3. **cve_lookup** queries the NVD API by the configured CVE ID, or by component keyword when no CVE ID is set.
-4. **ghidra** connects to GhidraMCP through LangChain MCP Adapters. It retrieves program information, function/import/string pages, finds Xrefs for configured markers and decompiles bounded function candidates. Only read-only Ghidra tools are called.
+4. **ghidra** connects to GhidraMCP through LangChain MCP Adapters. It retrieves program information, function/import/string pages, finds Xrefs for configured markers, decompiles bounded function candidates and collects caller lists for reachability context. Only read-only Ghidra tools are called.
 5. **assess** sends selected observations to the LM Studio model using LangChain. The model returns a Pydantic-validated assessment. Addresses are then checked against the actual Ghidra observations.
 6. **refine** retrieves the next function page only when the assessment is unknown, more functions are available and the iteration budget has not been exhausted.
 7. **report** writes the complete JSON result to a SHA-256-named report file.
