@@ -17,6 +17,48 @@ class GhidraResultTests(unittest.TestCase):
         )
         self.assertEqual(result, {"sha256": "abc123"})
 
+    def test_decode_ghidra_success_envelope(self):
+        result = GhidraEvidenceCollector._decode_result(
+            {
+                "success": True,
+                "data": {"name": "libtmessages.49.so", "sha256": "abc123"},
+            }
+        )
+        self.assertEqual(result["name"], "libtmessages.49.so")
+        self.assertEqual(result["sha256"], "abc123")
+
+    def test_decode_nested_mcp_text_and_ghidra_envelope(self):
+        result = GhidraEvidenceCollector._decode_result(
+            {
+                "content": [
+                    {
+                        "type": "text",
+                        "text": (
+                            '{"success": true, "data": '
+                            '{"sha256": "abc123"}}'
+                        ),
+                    }
+                ]
+            }
+        )
+        self.assertEqual(result, {"sha256": "abc123"})
+
+    def test_decode_structured_content(self):
+        result = GhidraEvidenceCollector._decode_result(
+            {"structuredContent": {"sha256": "abc123"}}
+        )
+        self.assertEqual(result, {"sha256": "abc123"})
+
+    def test_decode_error_envelope(self):
+        with self.assertRaisesRegex(RuntimeError, "GhidraMCP request failed"):
+            GhidraEvidenceCollector._decode_result(
+                {"success": False, "error": {"message": "No open program"}}
+            )
+
+    def test_decode_mcp_error_result(self):
+        with self.assertRaisesRegex(RuntimeError, "MCP tool returned an error"):
+            GhidraEvidenceCollector._decode_result({"isError": True, "content": []})
+
     def test_function_entry_address_prefers_ghidra_function_info(self):
         address = GhidraEvidenceCollector._function_entry_address(
             {"name": "FUN_0151eeb8", "address": "0151eeb8"},

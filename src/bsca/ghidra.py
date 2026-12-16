@@ -27,19 +27,47 @@ class GhidraEvidenceCollector:
 
     @staticmethod
     def _decode_result(value: Any) -> Any:
+        """Normalize JSON, MCP content blocks, and GhidraMCP response envelopes."""
         if isinstance(value, str):
             try:
-                return json.loads(value)
+                parsed = json.loads(value)
             except ValueError:
                 return value
-        if isinstance(value, dict) and isinstance(value.get("content"), list):
-            for block in value["content"]:
+            return GhidraEvidenceCollector._decode_result(parsed)
+
+        if not isinstance(value, dict):
+            return value
+
+        if value.get("isError") is True:
+            raise RuntimeError(f"MCP tool returned an error: {value}")
+
+        if value.get("success") is False:
+            raise RuntimeError(
+                f"GhidraMCP request failed: {value.get('error', value)}"
+            )
+        if value.get("success") is True and "data" in value:
+            return GhidraEvidenceCollector._decode_result(value["data"])
+
+        for key in ("structuredContent", "structured_content"):
+            structured = value.get(key)
+            if structured is not None:
+                return GhidraEvidenceCollector._decode_result(structured)
+
+        content = value.get("content")
+        if isinstance(content, list):
+            decoded = []
+            for block in content:
                 text = block.get("text") if isinstance(block, dict) else None
                 if isinstance(text, str):
-                    try:
-                        return json.loads(text)
-                    except ValueError:
-                        continue
+                    parsed = GhidraEvidenceCollector._decode_result(text)
+                    if parsed != text:
+                        decoded.append(parsed)
+
+            if len(decoded) == 1:
+                return decoded[0]
+            if decoded:
+                return decoded
+
         return value
 
     async def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
