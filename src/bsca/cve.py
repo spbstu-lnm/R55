@@ -6,6 +6,31 @@ from typing import Any
 import httpx
 
 
+def _cpe_matches(configurations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    fields = (
+        "criteria", "vulnerable", "versionStartIncluding", "versionStartExcluding",
+        "versionEndIncluding", "versionEndExcluding",
+    )
+    matches: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+    def visit(value: Any) -> None:
+        if isinstance(value, list):
+            for child in value:
+                visit(child)
+        elif isinstance(value, dict):
+            for entry in value.get("cpeMatch", []):
+                if isinstance(entry, dict):
+                    selected = {key: entry[key] for key in fields if key in entry}
+                    if selected:
+                        matches[tuple(selected.items())] = selected
+            for key, child in value.items():
+                if key != "cpeMatch":
+                    visit(child)
+
+    visit(configurations)
+    return list(matches.values())
+
+
 def _parse_cve_item(item: dict[str, Any]) -> dict[str, Any]:
     cve = item.get("cve", item)
     descriptions = cve.get("descriptions", [])
@@ -23,6 +48,9 @@ def _parse_cve_item(item: dict[str, Any]) -> dict[str, Any]:
         "published": cve.get("published"),
         "last_modified": cve.get("lastModified"),
         "description": description,
+        "weaknesses": cve.get("weaknesses", []),
+        "metrics": cve.get("metrics", {}),
+        "cpe_matches": _cpe_matches(cve.get("configurations", [])),
         "references": references[:20],
     }
 
