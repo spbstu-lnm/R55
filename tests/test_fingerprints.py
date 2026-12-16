@@ -1,0 +1,45 @@
+import unittest
+
+from bsca.fingerprints import identify_components
+
+
+class FingerprintTests(unittest.TestCase):
+    def test_component_and_version_match(self):
+        binary = {
+            "strings": ["Example Library 1.2.3", "Copyright Example"],
+            "imports": ["example_init", "system_call"],
+        }
+        config = {
+            "components": [
+                {
+                    "name": "Example",
+                    "ecosystem": "native",
+                    "match_any_strings": ["Copyright Example"],
+                    "match_any_imports": ["example_init"],
+                    "version_signatures": [
+                        {
+                            "version": "1.2.3",
+                            "strings": ["Example Library 1.2.3"],
+                            "imports": [],
+                            "require_all": True,
+                        }
+                    ],
+                }
+            ]
+        }
+        candidates = identify_components(binary, config)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["name"], "Example")
+        self.assertEqual(candidates[0]["version_candidates"], ["1.2.3"])
+        self.assertEqual(candidates[0]["match_score"], 2)
+
+    def test_no_match_does_not_guess(self):
+        candidates = identify_components(
+            {"strings": ["unrelated"], "imports": []},
+            {"components": [{"name": "Example", "match_any_strings": ["not present"]}]},
+        )
+        self.assertEqual(candidates, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
