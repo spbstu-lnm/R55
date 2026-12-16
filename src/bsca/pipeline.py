@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import httpx
 from dotenv import load_dotenv
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_openai import ChatOpenAI
@@ -41,6 +42,17 @@ def _should_refine_assessment(state: BSCAState) -> bool:
         and evidence.get("has_more_functions")
         and iteration <= max_iterations
         and evidence.get("status") != "unavailable"
+    )
+
+
+def _llm_timeout(config: dict[str, Any]) -> httpx.Timeout:
+    """Allow arbitrarily long model generation while bounding connection setup."""
+    read_timeout = config.get("llm_read_timeout_seconds")
+    return httpx.Timeout(
+        connect=float(config.get("llm_connect_timeout_seconds", 10)),
+        read=None if read_timeout is None else float(read_timeout),
+        write=float(config.get("llm_write_timeout_seconds", 60)),
+        pool=float(config.get("llm_pool_timeout_seconds", 10)),
     )
 
 
@@ -97,7 +109,7 @@ async def build_pipeline(
         base_url=base_url,
         api_key=api_key,
         temperature=0,
-        timeout=int(config.get("llm_timeout_seconds", 180)),
+        timeout=_llm_timeout(config),
         max_retries=int(config.get("llm_max_retries", 0)),
         max_tokens=int(config.get("llm_max_output_tokens", 8192)),
     )
