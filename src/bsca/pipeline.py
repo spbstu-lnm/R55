@@ -190,7 +190,7 @@ async def build_pipeline(
                 "summary": "LLM assessment failed; no vulnerability verdict was produced.",
                 "reasoning": "",
                 "evidence": [],
-                "limitations": [f"{type(exc).__name__}: {exc}"],
+                "limitations": [assessment_error],
                 "search_signature": None,
             }
         return {
@@ -233,6 +233,10 @@ async def build_pipeline(
         merged["matched_strings"] = list(previous.get("matched_strings", [])) + evidence.get("matched_strings", [])
         merged["matched_functions"] = list(previous.get("matched_functions", [])) + evidence.get("matched_functions", [])
         merged["xref_matches"] = list(previous.get("xref_matches", [])) + evidence.get("xref_matches", [])
+        merged["decompilation_errors"] = (
+            list(previous.get("decompilation_errors", []))
+            + evidence.get("decompilation_errors", [])
+        )
         return {
             "ghidra_evidence": merged,
             "ghidra_offset": next_offset,
