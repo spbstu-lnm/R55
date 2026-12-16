@@ -121,7 +121,7 @@ bsca path/to/target.exe \
   --output reports
 ```
 
-Equivalent invocation from a repository checkout:
+Equivalent invocation from a repository checkout after `pip install -e .`:
 
 ```bash
 python -m bsca path/to/target.exe
