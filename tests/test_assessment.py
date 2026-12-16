@@ -33,6 +33,27 @@ class AssessmentValidationTests(unittest.TestCase):
         self.assertEqual(result.status, "vulnerable")
         self.assertEqual(result.evidence[0].address, "0x00401000")
 
+    def test_address_with_different_zero_padding_matches_function(self):
+        result = validate_assessment(
+            VulnerabilityAssessment(
+                status="vulnerable",
+                confidence=0.8,
+                vulnerable_code_present=True,
+                summary="Observed decompiled function.",
+                evidence=[
+                    EvidenceItem(
+                        kind="decompilation",
+                        address="0x401000",
+                        description="Address uses shorter zero padding.",
+                        excerpt="return 1;",
+                    )
+                ],
+            ),
+            self.ghidra,
+        )
+        self.assertEqual(result.status, "vulnerable")
+        self.assertEqual(result.evidence[0].address, "0x401000")
+
     def test_invented_address_forces_unknown(self):
         result = validate_assessment(
             VulnerabilityAssessment(
