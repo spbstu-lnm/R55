@@ -78,8 +78,8 @@ Edit `config/analysis.json`:
 
 - `application`: application name.
 - `target_cve`: the CVE ID selected in the first part of the laboratory work.
-- `analyst_context`: public CVE description or attack preconditions. Do not enter the expected verdict, target function addresses, or pre-computed findings from the previous work.
-- `ghidra.string_hints` and `ghidra.function_name_hints`: public advisory terms that can guide string/Xref/function selection.
+- `analyst_context`: public CVE description, affected-version range and upstream patch semantics. Treat local reverse-engineering observations as hypotheses; do not enter an expected verdict.
+- `ghidra.string_hints` and `ghidra.function_name_hints`: public advisory terms and Ghidra-generated function names that can guide string/Xref/function selection. Names like `FUN_...` are search hints, not source-level identifications.
 - `max_refinement_iterations`: maximum additional Ghidra batches requested when the first assessment is inconclusive.
 
 Add reusable component fingerprints to `config/components.json`. PE file/product version resource fields (such as `FileVersion`, `ProductVersion`, `ProductName`, and `CompanyName`) are extracted when present and can be matched through `match_any_metadata` or a version signature's `metadata` array. Example schema:
