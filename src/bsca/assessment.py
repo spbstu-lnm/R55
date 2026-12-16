@@ -39,8 +39,8 @@ def _content_to_text(content: Any) -> str:
 def _extract_json(text: str) -> dict[str, Any]:
     cleaned = text.strip()
     if cleaned.startswith("```"):
-        cleaned = re.sub(r"^\`\`\`(?:json)?\s*", "", cleaned)
-        cleaned = re.sub(r"\s*\`\`\`$", "", cleaned)
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
     try:
         value = json.loads(cleaned)
         if isinstance(value, dict):
@@ -57,9 +57,16 @@ def _extract_json(text: str) -> dict[str, Any]:
     raise ValueError("LLM response does not contain a valid JSON object")
 
 
+def _normalize_address(value: str) -> str:
+    return value.lower().removeprefix("0x")
+
+
 def _observed_addresses(ghidra_evidence: dict[str, Any]) -> set[str]:
     encoded = json.dumps(ghidra_evidence, ensure_ascii=False)
-    return {match.lower() for match in re.findall(r"0x[0-9a-fA-F]{5,16}", encoded)}
+    return {
+        _normalize_address(match)
+        for match in re.findall(r"\\b(?:0x)?[0-9a-fA-F]{5,16}\\b", encoded)
+    }
 
 
 def validate_assessment(
@@ -72,13 +79,11 @@ def validate_assessment(
 
     for item in assessment.evidence:
         if item.address:
-            address = item.address.lower()
-            if not address.startswith("0x"):
-                address = f"0x{address}"
+            address = _normalize_address(item.address)
             if address not in observed:
                 invalid_addresses.append(item.address)
                 continue
-            item.address = address
+            item.address = f"0x{address}"
         validated_evidence.append(item)
 
     assessment.evidence = validated_evidence
@@ -88,14 +93,22 @@ def validate_assessment(
             + ", ".join(invalid_addresses)
         )
 
-    if assessment.status != "unknown" and not assessment.evidence:
+    decisive_evidence = [item for item in assessment.evidence if item.address]
+    if assessment.status != "unknown" and not decisive_evidence:
         assessment.status = "unknown"
         assessment.confidence = min(assessment.confidence, 0.2)
         assessment.summary = (
-            "The model proposed a verdict, but no evidence item survived independent "
-            "address validation; the result is unknown."
+            "The model proposed a verdict, but no address-validated code evidence was available; "
+            "the result is unknown."
         )
         assessment.limitations.append("No independently address-validated code evidence.")
+
+    if assessment.status == "vulnerable" and assessment.vulnerable_code_present is not True:
+        assessment.status = "unknown"
+        assessment.confidence = min(assessment.confidence, 0.3)
+        assessment.limitations.append(
+            "The model did not establish the presence of the vulnerable code pattern."
+        )
 
     if assessment.status == "not_vulnerable" and assessment.fixed_code_present is not True:
         assessment.status = "unknown"
