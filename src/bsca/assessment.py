@@ -1,0 +1,165 @@
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage
+
+from .schemas import VulnerabilityAssessment
+
+
+SYSTEM_PROMPT = """You are an assistant performing static binary security analysis.
+You are not a disassembler or a formal verifier. Analyze only the supplied binary facts,
+CVE advisory data, and Ghidra tool observations.
+
+Rules:
+- Separate observed facts from interpretations.
+- Do not invent addresses, function names, instructions, imports, versions, or patch details.
+- Affected-version ranges alone do not prove that vulnerable code is present.
+- Distinguish vulnerable code presence, fixed code presence, and reachability.
+- A backport can contain a fix despite an old version label.
+- If the relevant code or enough context is missing, return status "unknown".
+- Use only evidence addresses that appear in the supplied Ghidra observations.
+- Do not call a function reachable merely because it exists; require call/reference evidence.
+- Return one JSON object with keys: status, confidence, vulnerable_code_present,
+  fixed_code_present, reachable, summary, reasoning, evidence, limitations,
+  search_signature. status must be vulnerable, not_vulnerable, or unknown.
+- Each evidence item must have kind, address (or null), description, and excerpt (or null).
+- Keep confidence conservative. Empty evidence means status must be unknown.
+"""
+
+
+def _content_to_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    return json.dumps(content, ensure_ascii=False)
+
+
+def _extract_json(text: str) -> dict[str, Any]:
+    cleaned = text.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^\`\`\`(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*\`\`\`$", "", cleaned)
+    try:
+        value = json.loads(cleaned)
+        if isinstance(value, dict):
+            return value
+    except json.JSONDecodeError:
+        pass
+
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start >= 0 and end > start:
+        value = json.loads(cleaned[start : end + 1])
+        if isinstance(value, dict):
+            return value
+    raise ValueError("LLM response does not contain a valid JSON object")
+
+
+def _observed_addresses(ghidra_evidence: dict[str, Any]) -> set[str]:
+    encoded = json.dumps(ghidra_evidence, ensure_ascii=False)
+    return {match.lower() for match in re.findall(r"0x[0-9a-fA-F]{5,16}", encoded)}
+
+
+def validate_assessment(
+    assessment: VulnerabilityAssessment,
+    ghidra_evidence: dict[str, Any],
+) -> VulnerabilityAssessment:
+    observed = _observed_addresses(ghidra_evidence)
+    validated_evidence = []
+    invalid_addresses: list[str] = []
+
+    for item in assessment.evidence:
+        if item.address:
+            address = item.address.lower()
+            if not address.startswith("0x"):
+                address = f"0x{address}"
+            if address not in observed:
+                invalid_addresses.append(item.address)
+                continue
+            item.address = address
+        validated_evidence.append(item)
+
+    assessment.evidence = validated_evidence
+    if invalid_addresses:
+        assessment.limitations.append(
+            "Discarded LLM evidence with addresses not present in the Ghidra observations: "
+            + ", ".join(invalid_addresses)
+        )
+
+    if assessment.status != "unknown" and not assessment.evidence:
+        assessment.status = "unknown"
+        assessment.confidence = min(assessment.confidence, 0.2)
+        assessment.summary = (
+            "The model proposed a verdict, but no evidence item survived independent "
+            "address validation; the result is unknown."
+        )
+        assessment.limitations.append("No independently address-validated code evidence.")
+
+    if assessment.status == "not_vulnerable" and assessment.fixed_code_present is not True:
+        assessment.status = "unknown"
+        assessment.confidence = min(assessment.confidence, 0.3)
+        assessment.limitations.append(
+            "Absence of the vulnerable pattern alone is insufficient to prove a fixed implementation."
+        )
+
+    return assessment
+
+
+async def assess_with_llm(
+    llm: Any,
+    binary_info: dict[str, Any],
+    component_candidates: list[dict[str, Any]],
+    cve_lookup: dict[str, Any],
+    ghidra_evidence: dict[str, Any],
+    config: dict[str, Any],
+) -> dict[str, Any]:
+    if not ghidra_evidence.get("decompiled_functions"):
+        return VulnerabilityAssessment(
+            status="unknown",
+            summary="No relevant function pseudocode was obtained from GhidraMCP.",
+            limitations=[
+                "Configure CVE-specific string/function hints or verify that the target is open in Ghidra.",
+                "No semantic conclusion can be derived from binary metadata alone.",
+            ],
+        ).model_dump()
+
+    user_payload = {
+        "application": config.get("application"),
+        "analyst_context": config.get("analyst_context", ""),
+        "target_cve": config.get("target_cve"),
+        "binary": {
+            key: value
+            for key, value in binary_info.items()
+            if key not in {"strings"}
+        },
+        "component_candidates": component_candidates,
+        "cve_records": cve_lookup.get("records", []),
+        "ghidra_observations": {
+            "program_info": ghidra_evidence.get("program_info"),
+            "matched_strings": ghidra_evidence.get("matched_strings", []),
+            "decompiled_functions": ghidra_evidence.get("decompiled_functions", []),
+            "tool_calls": ghidra_evidence.get("tool_calls", []),
+        },
+    }
+
+    response = await llm.ainvoke(
+        [
+            SystemMessage(content=SYSTEM_PROMPT),
+            HumanMessage(
+                content=(
+                    "Assess whether the selected CVE's vulnerable or fixed implementation "
+                    "is present in this binary. Return JSON only.\n\n"
+                    + json.dumps(user_payload, ensure_ascii=False, default=str)
+                )
+            ),
+        ]
+    )
+    raw = _content_to_text(response.content)
+    parsed = _extract_json(raw)
+    assessment = validate_assessment(
+        VulnerabilityAssessment.model_validate(parsed),
+        ghidra_evidence,
+    )
+    return assessment.model_dump()
