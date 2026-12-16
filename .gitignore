@@ -224,3 +224,6 @@ __marimo__/
 
 # My stuff
 local/
+
+# Generated analysis reports
+reports/
