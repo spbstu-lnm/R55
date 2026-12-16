@@ -23,6 +23,7 @@ def identify_components(
 ) -> list[dict[str, Any]]:
     strings = [str(value) for value in binary_info.get("strings", [])]
     imports = [str(value) for value in binary_info.get("imports", [])]
+    libraries = [str(value) for value in binary_info.get("libraries", [])]
     version_metadata = binary_info.get("version_metadata", {})
     metadata_values = [
         f"{key}={value}" for key, value in version_metadata.items()
@@ -40,10 +41,16 @@ def identify_components(
         matched_imports = _matches(
             list(fingerprint.get("match_any_imports", [])), imports
         )
+        matched_libraries = _matches(
+            list(fingerprint.get("match_any_libraries", [])), libraries
+        )
         matched_metadata = _matches(
             list(fingerprint.get("match_any_metadata", [])), metadata_values
         )
-        score = len(matched_strings) + len(matched_imports) + len(matched_metadata)
+        score = (
+            len(matched_strings) + len(matched_imports)
+            + len(matched_libraries) + len(matched_metadata)
+        )
         if score == 0:
             continue
 
@@ -55,20 +62,26 @@ def identify_components(
                 continue
             version_strings = _matches(list(signature.get("strings", [])), strings)
             version_imports = _matches(list(signature.get("imports", [])), imports)
+            version_libraries = _matches(list(signature.get("libraries", [])), libraries)
             version_metadata = _matches(list(signature.get("metadata", [])), metadata_values)
             require_all = bool(signature.get("require_all", False))
             marker_count = (
                 len(signature.get("strings", []))
                 + len(signature.get("imports", []))
+                + len(signature.get("libraries", []))
                 + len(signature.get("metadata", []))
             )
-            hits = len(version_strings) + len(version_imports) + len(version_metadata)
+            hits = (
+                len(version_strings) + len(version_imports)
+                + len(version_libraries) + len(version_metadata)
+            )
             matched = hits == marker_count if require_all and marker_count else hits > 0
             if matched:
                 versions.append(version)
                 version_evidence.extend(
                     [f"version:{version}:string:{value}" for value in version_strings]
                     + [f"version:{version}:import:{value}" for value in version_imports]
+                    + [f"version:{version}:library:{value}" for value in version_libraries]
                     + [f"version:{version}:metadata:{value}" for value in version_metadata]
                 )
 
@@ -80,10 +93,12 @@ def identify_components(
                 version_candidates=sorted(set(versions)),
                 matched_strings=matched_strings,
                 matched_imports=matched_imports,
+                matched_libraries=matched_libraries,
                 matched_metadata=matched_metadata,
                 evidence=[
                     *[f"string:{value}" for value in matched_strings],
                     *[f"import:{value}" for value in matched_imports],
+                    *[f"library:{value}" for value in matched_libraries],
                     *[f"metadata:{value}" for value in matched_metadata],
                     *version_evidence,
                 ],
