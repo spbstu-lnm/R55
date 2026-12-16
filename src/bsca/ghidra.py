@@ -147,6 +147,22 @@ class GhidraEvidenceCollector:
             ]
         return value
 
+    @staticmethod
+    def _function_entry_address(
+        function: Any, decompilation: Any, fallback: str
+    ) -> str:
+        for value in (function, decompilation):
+            if isinstance(value, dict):
+                candidate = value.get("address")
+                if isinstance(candidate, str) and _ADDRESS_RE.fullmatch(candidate):
+                    return candidate if candidate.lower().startswith("0x") else f"0x{candidate}"
+                nested = value.get("function")
+                if isinstance(nested, dict):
+                    candidate = nested.get("address")
+                    if isinstance(candidate, str) and _ADDRESS_RE.fullmatch(candidate):
+                        return candidate if candidate.lower().startswith("0x") else f"0x{candidate}"
+        return fallback if fallback.lower().startswith("0x") else f"0x{fallback}"
+
     async def _decompile_addresses(
         self, addresses: list[str], limit: int, max_chars: int
     ) -> list[dict[str, Any]]:
@@ -170,9 +186,11 @@ class GhidraEvidenceCollector:
                 except Exception:
                     # Reachability can remain unknown when the MCP server lacks this tool.
                     pass
+                entry_address = self._function_entry_address(function, pseudocode, address)
                 result.append(
                     {
-                        "address": address,
+                        "address": entry_address,
+                        "requested_address": address,
                         "function": self._bound_result(function, max_chars),
                         "decompilation": self._bound_result(pseudocode, max_chars),
                         "callers": self._bound_result(callers, 3000),
