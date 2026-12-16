@@ -348,7 +348,7 @@ def _compact_decompiled_functions(
 
     max_functions = max(1, int(config.get("max_assessment_functions", 6)))
     per_function_chars = max(1000, int(config.get("max_assessment_function_chars", 10000)))
-    total_chars = max(2000, int(config.get("max_assessment_code_chars", 36000)))
+    total_chars = max(2000, int(config.get("max_assessment_code_chars", 24000)))
     result: list[dict[str, Any]] = []
 
     for _, entry in ranked:
@@ -521,7 +521,7 @@ async def assess_with_llm(
     )
     payload_text = _serialize_bounded_payload(
         user_payload,
-        max(10000, int(config.get("max_assessment_payload_chars", 60000))),
+        max(10000, int(config.get("max_assessment_payload_chars", 40000))),
     )
 
     response = await llm.ainvoke(
