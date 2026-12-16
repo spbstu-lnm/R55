@@ -12,7 +12,8 @@
       "too many terms in ORDER BY clause",
       "sqlite_master",
       "sqlite_rename_table",
-      "sqlite_version"
+      "sqlite_version",
+      "3.39.3"
     ],
     "function_name_hints": [
       "FUN_0151eeb8",
