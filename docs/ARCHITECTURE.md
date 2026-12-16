@@ -53,4 +53,4 @@ The normal edges are `START → extract → identify → cve_lookup → ghidra �
 - `not_vulnerable` requires the same evidence validation and `fixed_code_present=true`.
 - Otherwise the result is `unknown`.
 
-This guard prevents a missing function, a tool failure, or a malformed model response from being interpreted as a negative vulnerability finding. It does not prove that the model's interpretation of valid code is correct. Independent review of the disassembly/Xrefs and, where possible, source diff or testing remains necessary.
+The caller query exposed by GhidraMCP is one level deep. The current workflow therefore does not claim full reachability from a program entry point; `reachable` remains unknown unless an explicit entry-point path is available in the evidence. This guard prevents a missing function, a tool failure, or a malformed model response from being interpreted as a negative vulnerability finding. It does not prove that the model's interpretation of valid code is correct. Independent review of the disassembly/Xrefs and, where possible, source diff or testing remains necessary.
