@@ -28,8 +28,9 @@
   "llm_json_mode": true,
   "llm_max_retries": 0,
   "llm_timeout_seconds": 180,
-  "max_assessment_payload_chars": 60000,
+  "max_assessment_payload_chars": 40000,
   "max_assessment_functions": 6,
   "max_assessment_function_chars": 10000,
-  "max_assessment_code_chars": 36000
+  "max_assessment_code_chars": 24000,
+  "llm_max_output_tokens": 4096
 }
