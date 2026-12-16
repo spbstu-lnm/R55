@@ -23,7 +23,7 @@ Rules:
 - Every decisive evidence item must use the exact function entry address of a decompiled function.
 - Every decisive evidence item must include an excerpt copied verbatim from that function's decompilation.
 - Do not cite Xrefs alone as proof of the vulnerable/fixed implementation; use them to explain references/reachability only.
-- Do not call a function reachable merely because it exists; require call/reference evidence.
+- Set reachable=true only when caller/call-graph observations show a path into the function. If callers are unavailable or no path is demonstrated, use null or false as justified; function existence alone is not reachability.
 - Return one JSON object with keys: status, confidence, vulnerable_code_present,
   fixed_code_present, reachable, summary, reasoning, evidence, limitations,
   search_signature. status must be vulnerable, not_vulnerable, or unknown.
