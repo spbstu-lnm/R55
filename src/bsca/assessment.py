@@ -43,9 +43,14 @@ def _content_to_text(content: Any) -> str:
 
 def _extract_json(text: str) -> dict[str, Any]:
     cleaned = text.strip()
-    if cleaned.startswith("```"):
-        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
-        cleaned = re.sub(r"\s*```$", "", cleaned)
+    if not cleaned:
+        raise ValueError(
+            "LLM response has empty content; no JSON answer was returned"
+        )
+    if cleaned.startswith("\x60\x60\x60"):
+        cleaned = re.sub(r"^\x60\x60\x60(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*\x60\x60\x60$", "", cleaned)
+
     try:
         value = json.loads(cleaned)
         if isinstance(value, dict):
@@ -56,11 +61,18 @@ def _extract_json(text: str) -> dict[str, Any]:
     start = cleaned.find("{")
     end = cleaned.rfind("}")
     if start >= 0 and end > start:
-        value = json.loads(cleaned[start : end + 1])
+        try:
+            value = json.loads(cleaned[start : end + 1])
+        except json.JSONDecodeError as exc:
+            raise ValueError(
+                f"LLM response contains incomplete or invalid JSON ({len(cleaned)} chars)"
+            ) from exc
         if isinstance(value, dict):
             return value
-    raise ValueError("LLM response does not contain a valid JSON object")
 
+    raise ValueError(
+        f"LLM response does not contain a complete JSON object ({len(cleaned)} chars)"
+    )
 
 def _normalize_address(value: str) -> str:
     raw = value.strip().lower().removeprefix("0x")
