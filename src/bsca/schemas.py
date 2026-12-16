@@ -12,6 +12,7 @@ class ComponentCandidate(BaseModel):
     version_candidates: list[str] = Field(default_factory=list)
     matched_strings: list[str] = Field(default_factory=list)
     matched_imports: list[str] = Field(default_factory=list)
+    matched_metadata: list[str] = Field(default_factory=list)
     evidence: list[str] = Field(default_factory=list)
 
 
