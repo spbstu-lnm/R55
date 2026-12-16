@@ -55,10 +55,19 @@ class GhidraEvidenceCollector:
 
     @staticmethod
     def _address_from(item: dict[str, Any]) -> str | None:
-        for key in ("address", "entry", "entry_point", "function_address", "start_address"):
+        for key in (
+            "address", "entry", "entry_point", "function_address", "start_address",
+            "from", "to", "from_address", "fromAddress",
+        ):
             value = item.get(key)
             if isinstance(value, str) and _ADDRESS_RE.fullmatch(value):
                 return value if value.lower().startswith("0x") else f"0x{value}"
+        for key in ("from_function", "fromFunction", "function", "caller"):
+            nested = item.get(key)
+            if isinstance(nested, dict):
+                address = GhidraEvidenceCollector._address_from(nested)
+                if address:
+                    return address
         return None
 
     async def _decompile_addresses(self, addresses: list[str], limit: int) -> list[dict[str, Any]]:
@@ -97,6 +106,7 @@ class GhidraEvidenceCollector:
         component_candidates: list[dict[str, Any]],
         offset: int = 0,
     ) -> dict[str, Any]:
+        call_start = len(self.calls)
         ghidra_config = config.get("ghidra", {})
         batch_size = int(ghidra_config.get("functions_per_batch", 12))
         decompile_limit = int(ghidra_config.get("max_decompiled_functions", 8))
@@ -173,6 +183,6 @@ class GhidraEvidenceCollector:
             "has_more_functions": bool(
                 isinstance(functions_page, dict) and functions_page.get("has_more")
             ),
-            "tool_calls": list(self.calls),
+            "tool_calls": list(self.calls[call_start:]),
             "available_tools": sorted(self.tools),
         }
