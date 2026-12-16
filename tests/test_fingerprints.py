@@ -33,6 +33,34 @@ class FingerprintTests(unittest.TestCase):
         self.assertEqual(candidates[0]["version_candidates"], ["1.2.3"])
         self.assertEqual(candidates[0]["match_score"], 2)
 
+    def test_pe_metadata_can_identify_version(self):
+        binary = {
+            "strings": [],
+            "imports": [],
+            "version_metadata": {
+                "ProductName": "Example Library",
+                "ProductVersion": "1.2.3",
+            },
+        }
+        config = {
+            "components": [
+                {
+                    "name": "Example",
+                    "match_any_metadata": ["ProductName=Example Library"],
+                    "version_signatures": [
+                        {
+                            "version": "1.2.3",
+                            "metadata": ["ProductVersion=1.2.3"],
+                            "require_all": True,
+                        }
+                    ],
+                }
+            ]
+        }
+        candidates = identify_components(binary, config)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["version_candidates"], ["1.2.3"])
+
     def test_no_match_does_not_guess(self):
         candidates = identify_components(
             {"strings": ["unrelated"], "imports": []},
