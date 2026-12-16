@@ -133,6 +133,7 @@ async def build_pipeline(
     async def assessment_node(state: BSCAState) -> dict[str, Any]:
         iteration = state.get("refinement_iteration", 0) + 1
         assessment_error: str | None = None
+        errors = list(state.get("errors", []))
         try:
             assessment = await assess_with_llm(
                 llm,
@@ -144,7 +145,6 @@ async def build_pipeline(
             )
         except Exception as exc:
             assessment_error = f"{type(exc).__name__}: {exc}"
-            errors = list(state.get("errors", []))
             errors.append(f"LLM assessment: {assessment_error}")
             assessment = {
                 "status": "unknown",
@@ -162,7 +162,7 @@ async def build_pipeline(
             "assessment": assessment,
             "refinement_iteration": iteration,
             "assessment_error": assessment_error,
-            "errors": errors if assessment_error else state.get("errors", []),
+            "errors": errors,
         }
 
     async def refine_node(state: BSCAState) -> dict[str, Any]:
