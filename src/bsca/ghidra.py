@@ -22,6 +22,13 @@ class GhidraEvidenceCollector:
     async def call(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
         tool = self.tools.get(name)
         if tool is None:
+            matches = [
+                candidate for tool_name, candidate in self.tools.items()
+                if tool_name.endswith("_" + name)
+            ]
+            if len(matches) == 1:
+                tool = matches[0]
+        if tool is None:
             raise RuntimeError(f"Required GhidraMCP tool is not available: {name}")
         args = arguments or {}
         result = await tool.ainvoke(args)
@@ -75,7 +82,7 @@ class GhidraEvidenceCollector:
         if depth > 8:
             return "[nested result omitted]"
         if isinstance(value, str):
-            return value if len(value) <= max_chars else value[:max_chars] + "\\n[TRUNCATED]"
+            return value if len(value) <= max_chars else value[:max_chars] + "\n[TRUNCATED]"
         if isinstance(value, dict):
             return {
                 str(key): GhidraEvidenceCollector._bound_result(
@@ -129,6 +136,7 @@ class GhidraEvidenceCollector:
         config: dict[str, Any],
         component_candidates: list[dict[str, Any]],
         offset: int = 0,
+        expected_sha256: str | None = None,
     ) -> dict[str, Any]:
         call_start = len(self.calls)
         ghidra_config = config.get("ghidra", {})
@@ -137,6 +145,18 @@ class GhidraEvidenceCollector:
         max_function_chars = int(ghidra_config.get("max_function_chars", 6000))
 
         program = await self.call("get_program_info")
+        if expected_sha256:
+            if not isinstance(program, dict) or not program.get("sha256"):
+                raise RuntimeError(
+                    "GhidraMCP did not provide the open program SHA-256; refusing to analyze "
+                    "an unverified Ghidra project."
+                )
+            actual_hash = str(program["sha256"]).lower()
+            if actual_hash != expected_sha256.lower():
+                raise RuntimeError(
+                    "Ghidra program hash mismatch: "
+                    f"input={expected_sha256.lower()}, ghidra={actual_hash}"
+                )
         functions_page = await self.call(
             "list_functions", {"offset": offset, "limit": batch_size}
         )
