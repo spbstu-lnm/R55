@@ -12,7 +12,15 @@
       "match_any_imports": [],
       "match_any_libraries": [],
       "match_any_metadata": [],
-      "version_signatures": []
+      "version_signatures": [
+        {
+          "version": "3.39.3",
+          "strings": [
+            "3.39.3"
+          ],
+          "require_all": true
+        }
+      ]
     }
   ]
 }
