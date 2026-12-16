@@ -60,9 +60,10 @@ def _extract_json(text: str) -> dict[str, Any]:
 
     start = cleaned.find("{")
     end = cleaned.rfind("}")
-    if start >= 0 and end > start:
+    if start >= 0:
+        candidate = cleaned[start : end + 1] if end > start else cleaned[start:]
         try:
-            value = json.loads(cleaned[start : end + 1])
+            value = json.loads(candidate)
         except json.JSONDecodeError as exc:
             raise ValueError(
                 f"LLM response contains incomplete or invalid JSON ({len(cleaned)} chars)"
