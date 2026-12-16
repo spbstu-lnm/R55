@@ -33,6 +33,31 @@ class FingerprintTests(unittest.TestCase):
         self.assertEqual(candidates[0]["version_candidates"], ["1.2.3"])
         self.assertEqual(candidates[0]["match_score"], 2)
 
+    def test_library_name_can_identify_elf_component(self):
+        binary = {
+            "strings": [],
+            "imports": [],
+            "libraries": ["libexample.so.2"],
+        }
+        config = {
+            "components": [
+                {
+                    "name": "Example",
+                    "match_any_libraries": ["libexample.so"],
+                    "version_signatures": [
+                        {
+                            "version": "2.x",
+                            "libraries": ["libexample.so.2"],
+                            "require_all": True,
+                        }
+                    ],
+                }
+            ]
+        }
+        candidates = identify_components(binary, config)
+        self.assertEqual(len(candidates), 1)
+        self.assertEqual(candidates[0]["version_candidates"], ["2.x"])
+
     def test_pe_metadata_can_identify_version(self):
         binary = {
             "strings": [],
