@@ -14,9 +14,15 @@ _HEX_RE = re.compile(r"0x[0-9a-fA-F]{5,16}")
 class GhidraEvidenceCollector:
     """Read-only adapter over the GhidraMCP tools exposed through MCP."""
 
-    def __init__(self, client: MultiServerMCPClient, tools: list[Any]):
+    def __init__(
+        self,
+        client: MultiServerMCPClient,
+        tools: list[Any],
+        initialization_error: str | None = None,
+    ):
         self.client = client
         self.tools = {tool.name: tool for tool in tools}
+        self.initialization_error = initialization_error
         self.calls: list[dict[str, Any]] = []
 
     @staticmethod
@@ -46,7 +52,21 @@ class GhidraEvidenceCollector:
             if len(matches) == 1:
                 tool = matches[0]
         if tool is None:
-            raise RuntimeError(f"Required GhidraMCP tool is not available: {name}")
+            detail = (
+                f"; MCP initialization failed: {self.initialization_error}"
+                if self.initialization_error else ""
+            )
+            self.calls.append(
+                {
+                    "tool": name,
+                    "arguments": arguments or {},
+                    "status": "error",
+                    "error": f"Required GhidraMCP tool is not available: {name}{detail}",
+                }
+            )
+            raise RuntimeError(
+                f"Required GhidraMCP tool is not available: {name}{detail}"
+            )
         args = arguments or {}
         try:
             result = self._decode_result(await tool.ainvoke(args))
