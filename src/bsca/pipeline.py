@@ -128,12 +128,21 @@ async def build_pipeline(
     async def refine_node(state: BSCAState) -> dict[str, Any]:
         previous = state.get("ghidra_evidence", {})
         next_offset = int(previous.get("next_offset", state.get("ghidra_offset", 0)))
-        evidence = await collector.collect(
-            state["config"],
-            state.get("component_candidates", []),
-            offset=next_offset,
-            expected_sha256=state.get("binary_info", {}).get("sha256"),
-        )
+        try:
+            evidence = await collector.collect(
+                state["config"],
+                state.get("component_candidates", []),
+                offset=next_offset,
+                expected_sha256=state.get("binary_info", {}).get("sha256"),
+            )
+        except Exception as exc:
+            errors = list(state.get("errors", []))
+            errors.append(f"GhidraMCP refinement: {type(exc).__name__}: {exc}")
+            merged = dict(previous)
+            merged["has_more_functions"] = False
+            merged["refinement_error"] = f"{type(exc).__name__}: {exc}"
+            return {"ghidra_evidence": merged, "errors": errors}
+
         prior_functions = list(previous.get("decompiled_functions", []))
         known = {item.get("address") for item in prior_functions}
         new_functions = [
@@ -147,6 +156,8 @@ async def build_pipeline(
         merged["has_more_functions"] = evidence.get("has_more_functions", False)
         merged["tool_calls"] = list(previous.get("tool_calls", [])) + evidence.get("tool_calls", [])
         merged["matched_strings"] = list(previous.get("matched_strings", [])) + evidence.get("matched_strings", [])
+        merged["matched_functions"] = list(previous.get("matched_functions", [])) + evidence.get("matched_functions", [])
+        merged["xref_matches"] = list(previous.get("xref_matches", [])) + evidence.get("xref_matches", [])
         return {
             "ghidra_evidence": merged,
             "ghidra_offset": next_offset,
