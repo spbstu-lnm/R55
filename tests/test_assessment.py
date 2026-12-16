@@ -1,0 +1,75 @@
+import unittest
+
+from bsca.assessment import validate_assessment
+from bsca.schemas import EvidenceItem, VulnerabilityAssessment
+
+
+class AssessmentValidationTests(unittest.TestCase):
+    def setUp(self):
+        self.ghidra = {
+            "decompiled_functions": [
+                {"address": "00401000", "decompilation": {"code": "int f(void) { return 1; }"}}
+            ]
+        }
+
+    def test_vulnerable_verdict_requires_observed_address(self):
+        result = validate_assessment(
+            VulnerabilityAssessment(
+                status="vulnerable",
+                confidence=0.8,
+                vulnerable_code_present=True,
+                summary="Observed vulnerable branch.",
+                evidence=[
+                    EvidenceItem(
+                        kind="decompilation",
+                        address="00401000",
+                        description="Function contains the relevant unchecked operation.",
+                    )
+                ],
+            ),
+            self.ghidra,
+        )
+        self.assertEqual(result.status, "vulnerable")
+        self.assertEqual(result.evidence[0].address, "0x00401000")
+
+    def test_invented_address_forces_unknown(self):
+        result = validate_assessment(
+            VulnerabilityAssessment(
+                status="vulnerable",
+                confidence=0.9,
+                vulnerable_code_present=True,
+                summary="Claimed vulnerable code.",
+                evidence=[
+                    EvidenceItem(
+                        kind="decompilation",
+                        address="0xdeadbeef",
+                        description="Unobserved address.",
+                    )
+                ],
+            ),
+            self.ghidra,
+        )
+        self.assertEqual(result.status, "unknown")
+
+    def test_absence_without_fixed_code_does_not_prove_safe(self):
+        result = validate_assessment(
+            VulnerabilityAssessment(
+                status="not_vulnerable",
+                confidence=0.8,
+                fixed_code_present=False,
+                summary="No vulnerable pattern seen.",
+                evidence=[
+                    EvidenceItem(
+                        kind="decompilation",
+                        address="00401000",
+                        description="A function was inspected.",
+                    )
+                ],
+            ),
+            self.ghidra,
+        )
+        self.assertEqual(result.status, "unknown")
+
+
+if __name__ == "__main__":
+    unittest.main()
