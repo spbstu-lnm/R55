@@ -1,6 +1,10 @@
 import unittest
 
-from bsca.assessment import validate_assessment
+from bsca.assessment import (
+    _build_assessment_payload,
+    _extract_json,
+    validate_assessment,
+)
 from bsca.schemas import EvidenceItem, VulnerabilityAssessment
 
 
@@ -134,6 +138,65 @@ class AssessmentValidationTests(unittest.TestCase):
             self.ghidra,
         )
         self.assertEqual(result.status, "unknown")
+
+
+class AssessmentPayloadTests(unittest.TestCase):
+    def test_tool_call_log_is_not_sent_to_the_model(self):
+        evidence = {
+            "decompiled_functions": [
+                {"address": "0x401000", "decompilation": {"code": "int f(void) { return 1; }"}}
+            ],
+            "tool_calls": [{"tool": "list_strings", "arguments": {"offset": 0}, "status": "ok"}],
+            "imports": {"items": [{"name": "sqlite3_open"}]},
+            "matched_strings": [{"address": "0x402000", "value": "sqlite_master"}],
+        }
+        payload = _build_assessment_payload(
+            {"file_name": "sample.so", "sha256": "abc", "strings": ["ignored"]},
+            [{"name": "SQLite", "match_score": 2, "matched_strings": ["sqlite_master"]}],
+            {"records": [{"id": "CVE-1", "description": "Example advisory"}]},
+            evidence,
+            {"application": "sample", "target_cve": "CVE-1"},
+        )
+        self.assertNotIn("tool_calls", payload["ghidra_observations"])
+        self.assertEqual(payload["ghidra_observations"]["imports"], ["sqlite3_open"])
+        self.assertEqual(
+            payload["ghidra_observations"]["decompiled_functions"][0]["decompilation"],
+            "int f(void) { return 1; }",
+        )
+
+    def test_target_function_is_prioritized_within_function_limit(self):
+        evidence = {
+            "decompiled_functions": [
+                {"address": f"0x40100{i}", "function": {"name": f"helper_{i}"}, "decompilation": {"code": "return 0;"}}
+                for i in range(5)
+            ] + [
+                {"address": "0x0151f4e0", "function": {"name": "FUN_0151f4e0"}, "decompilation": {"code": "return 1;"}}
+            ],
+            "tool_calls": [],
+        }
+        payload = _build_assessment_payload(
+            {}, [], {}, evidence,
+            {
+                "ghidra": {"function_name_hints": ["FUN_0151f4e0"]},
+                "max_assessment_functions": 1,
+            },
+        )
+        self.assertEqual(
+            payload["ghidra_observations"]["decompiled_functions"][0]["address"],
+            "0x0151f4e0",
+        )
+
+    def test_empty_model_content_is_reported_as_empty(self):
+        with self.assertRaisesRegex(ValueError, "empty content"):
+            _extract_json("   ")
+
+    def test_qualitative_confidence_is_rejected_by_schema(self):
+        with self.assertRaises(Exception):
+            VulnerabilityAssessment.model_validate({
+                "status": "unknown",
+                "confidence": "medium",
+                "summary": "Invalid output",
+            })
 
 
 if __name__ == "__main__":
