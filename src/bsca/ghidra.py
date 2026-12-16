@@ -161,11 +161,21 @@ class GhidraEvidenceCollector:
                 pseudocode = await self.call(
                     "decompile_function_by_address", {"address": address}
                 )
+                callers: Any = {"status": "unavailable"}
+                try:
+                    callers = await self.call(
+                        "get_function_calls",
+                        {"address": address, "direction": "callers", "offset": 0, "limit": 100},
+                    )
+                except Exception:
+                    # Reachability can remain unknown when the MCP server lacks this tool.
+                    pass
                 result.append(
                     {
                         "address": address,
                         "function": self._bound_result(function, max_chars),
                         "decompilation": self._bound_result(pseudocode, max_chars),
+                        "callers": self._bound_result(callers, 3000),
                     }
                 )
             except Exception:
