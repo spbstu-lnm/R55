@@ -90,6 +90,13 @@ def _elf_metadata(data: bytes) -> dict[str, Any]:
 
     elf = ELFFile(io.BytesIO(data))
     imports: list[str] = []
+    libraries: list[str] = []
+    for segment in elf.iter_segments():
+        if segment.header.p_type == "PT_DYNAMIC":
+            for tag in segment.iter_tags():
+                if tag.entry.d_tag == "DT_NEEDED":
+                    libraries.append(str(tag.needed))
+
     for section in elf.iter_sections():
         if isinstance(section, SymbolTableSection) and section["sh_type"] == "SHT_DYNSYM":
             for symbol in section.iter_symbols():
@@ -101,7 +108,7 @@ def _elf_metadata(data: bytes) -> dict[str, Any]:
         "entry_point": hex(elf.header["e_entry"]),
         "elf_type": str(elf.header["e_type"]),
         "imports": _unique(imports, 2000),
-        "libraries": [],
+        "libraries": _unique(libraries, 500),
     }
 
 
