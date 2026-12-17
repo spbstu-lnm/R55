@@ -342,6 +342,15 @@ def _compact_decompiled_functions(
     functions = evidence.get("decompiled_functions", [])
     if not isinstance(functions, list):
         return []
+    # Keep advisory-matched functions first even when refinement upgraded an
+    # entry that originally appeared later in the collection order.
+    functions = [
+        entry for entry in functions
+        if isinstance(entry, dict) and entry.get("priority") is True
+    ] + [
+        entry for entry in functions
+        if isinstance(entry, dict) and entry.get("priority") is not True
+    ]
 
     max_functions = max(1, int(config.get("max_assessment_functions", 4)))
     per_function_chars = max(500, int(config.get("max_assessment_function_chars", 3500)))
