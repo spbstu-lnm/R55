@@ -207,6 +207,8 @@ def validate_assessment(
             "A one-level caller list does not prove a path from a program entry point."
         )
 
+    # Validation may add limitations after parsing; preserve the schema's maxItems bound.
+    assessment.limitations = assessment.limitations[:8]
     return assessment
 
 
