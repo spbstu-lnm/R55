@@ -5,6 +5,7 @@ from bsca.pipeline import (
     _llm_response_format,
     _llm_timeout,
     _merge_call_graphs,
+    _merge_decompiled_functions,
     _merge_unique_records,
     _should_refine_assessment,
     httpx_transport,
@@ -87,6 +88,22 @@ class CallGraphAggregationTests(unittest.TestCase):
             ("address", "error"),
         )
         self.assertEqual(len(merged), 2)
+
+    def test_late_priority_decompilation_replaces_earlier_wrapper_result(self):
+        merged = _merge_decompiled_functions(
+            [{
+                "address": "0x1000",
+                "decompilation": {"code": "old" * 100},
+            }],
+            [{
+                "address": "1000",
+                "priority": True,
+                "decompilation": {"code": "new" * 20},
+            }],
+        )
+        self.assertEqual(len(merged), 1)
+        self.assertTrue(merged[0]["priority"])
+        self.assertEqual(merged[0]["decompilation"]["code"], "new" * 20)
 
 
 class LLMRequestConfigurationTests(unittest.TestCase):
