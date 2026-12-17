@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from .schemas import ComponentCandidate
@@ -56,6 +57,31 @@ def identify_components(
 
         versions: list[str] = []
         version_evidence: list[str] = []
+
+        # A version is a candidate only when it appears in a component-specific
+        # context, not merely because an unrelated semver-like string exists.
+        for pattern in fingerprint.get("version_patterns", []):
+            expression = str(pattern.get("regex", ""))
+            group = int(pattern.get("group", 1))
+            if not expression:
+                continue
+            compiled = re.compile(expression)
+            for value in strings:
+                match = compiled.search(value)
+                if not match:
+                    continue
+                try:
+                    version = match.group(group)
+                except IndexError as exc:
+                    raise ValueError(
+                        f"Invalid version pattern group {group}: {expression}"
+                    ) from exc
+                if version:
+                    versions.append(version)
+                    version_evidence.append(
+                        f"version:{version}:pattern:{expression}:string:{value}"
+                    )
+
         for signature in fingerprint.get("version_signatures", []):
             version = str(signature.get("version", "")).strip()
             if not version:
