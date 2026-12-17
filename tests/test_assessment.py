@@ -2,6 +2,7 @@ import unittest
 
 from bsca.assessment import (
     _build_assessment_payload,
+    _compact_decompiled_functions,
     _extract_json,
     validate_assessment,
 )
@@ -239,6 +240,34 @@ class AssessmentPayloadTests(unittest.TestCase):
             for item in payload["ghidra_observations"]["decompiled_functions"]
         ]
         self.assertEqual(addresses, ["0x00401000", "0x00402000"])
+
+    def test_priority_function_gets_larger_share_of_fixed_context_budget(self):
+        compact = _compact_decompiled_functions(
+            {
+                "decompiled_functions": [
+                    {
+                        "address": "0x1000",
+                        "priority": True,
+                        "decompilation": {"code": "P" * 8000},
+                    },
+                    {
+                        "address": "0x2000",
+                        "decompilation": {"code": "N" * 8000},
+                    },
+                ]
+            },
+            {
+                "max_assessment_functions": 2,
+                "max_assessment_function_chars": 3500,
+                "max_assessment_priority_function_chars": 6500,
+                "max_assessment_code_chars": 10000,
+            },
+        )
+
+        self.assertEqual(len(compact[0]["decompilation"].split("\n")[0]), 6500)
+        self.assertTrue(compact[0]["priority"])
+        self.assertEqual(len(compact[1]["decompilation"].split("\n")[0]), 3500)
+        self.assertNotIn("priority", compact[1])
 
 
     def test_bounded_call_graph_is_forwarded_to_assessment(self):
