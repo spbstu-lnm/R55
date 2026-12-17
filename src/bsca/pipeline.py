@@ -6,7 +6,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import httpx
+try:
+    import httpx2 as httpx_transport
+except ImportError:
+    # Compatibility with OpenAI SDK releases that still use legacy HTTPX.
+    import httpx as httpx_transport
+
 from dotenv import load_dotenv
 from langchain_mcp_adapters.client import MultiServerMCPClient
 from langchain_openai import ChatOpenAI
@@ -45,10 +50,15 @@ def _should_refine_assessment(state: BSCAState) -> bool:
     )
 
 
-def _llm_timeout(config: dict[str, Any]) -> httpx.Timeout:
-    """Allow arbitrarily long model generation while bounding connection setup."""
+def _llm_timeout(config: dict[str, Any]) -> Any:
+    """Allow long model generation while bounding other HTTP operations.
+
+    Use the same HTTPX family as the installed OpenAI SDK. Newer SDK releases
+    use HTTPX2, while older releases still use the original HTTPX package.
+    """
     read_timeout = config.get("llm_read_timeout_seconds")
-    return httpx.Timeout(
+    return httpx_transport.Timeout(
+        timeout=None,
         connect=float(config.get("llm_connect_timeout_seconds", 10)),
         read=None if read_timeout is None else float(read_timeout),
         write=float(config.get("llm_write_timeout_seconds", 60)),
