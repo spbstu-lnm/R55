@@ -7,7 +7,7 @@
 - LM Studio with the selected local model loaded.
 - Network access to NVD for live CVE lookup (optional; unavailable lookup is recorded in the report).
 
-The pipeline is intentionally read-only with respect to the Ghidra project. It calls program-information, listing, cross-reference, and decompilation tools only.
+The pipeline is intentionally read-only with respect to the Ghidra project. It calls program-information, listing, cross-reference, call-graph, and decompilation tools only.
 
 ## 2. Start GhidraMCP
 
