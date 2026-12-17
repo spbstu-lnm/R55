@@ -291,10 +291,11 @@ class GhidraTraversalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidates, ["0x2000", "0x3000"])
         self.assertEqual([item["direction"] for item in calls], ["callees", "callees"])
         self.assertEqual(graph["max_depth"], 2)
-        self.assertEqual(graph["visited_function_count"], 3)
+        # Depth-two destinations are represented by edges but are not expanded.
+        self.assertEqual(graph["visited_function_count"], 2)
         self.assertEqual(
             set(graph["visited_function_addresses"]),
-            {"0x1000", "0x2000", "0x3000"},
+            {"0x1000", "0x2000"},
         )
         self.assertEqual(graph["collection_passes"], 1)
         self.assertTrue(graph["truncated"])
