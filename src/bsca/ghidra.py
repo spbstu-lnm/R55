@@ -205,6 +205,25 @@ class GhidraEvidenceCollector:
         return None
 
     @staticmethod
+    def _function_address_from_xref(item: dict[str, Any]) -> str | None:
+        """Return the containing function entry from a Ghidra Xref record.
+
+        XrefTo.from is an instruction address. The nested fromFunction.address
+        is the function entry and is the only safe value to use as a graph root.
+        """
+        for key in ("fromFunction", "from_function"):
+            nested = item.get(key)
+            if isinstance(nested, dict):
+                address = GhidraEvidenceCollector._address_from(nested)
+                if address:
+                    return address
+        for key in ("fromFunctionAddress", "from_function_address"):
+            value = item.get(key)
+            if isinstance(value, str) and _ADDRESS_RE.fullmatch(value):
+                return value if value.lower().startswith("0x") else f"0x{value}"
+        return None
+
+    @staticmethod
     def _address_key(address: str) -> str:
         return address.strip().lower().removeprefix("0x")
 
@@ -459,7 +478,12 @@ class GhidraEvidenceCollector:
         graph = {
             "roots": roots,
             "edges": list(edges.values())[:200],
+            "visited_function_addresses": sorted(
+                (f"0x{address}" for address in visited),
+                key=str.casefold,
+            ),
             "visited_function_count": len(visited),
+            "collection_passes": 1,
             "max_depth": max_depth,
             "truncated": bool(queue) or callee_pages_truncated or len(edges) > 200,
         }
@@ -502,11 +526,27 @@ class GhidraEvidenceCollector:
                     }
                 )
             except Exception as exc:
-                self.decompilation_errors.append(
-                    {"address": address, "error": f"{type(exc).__name__}: {exc}"}
-                )
+                error_record = {
+                    "address": address,
+                    "error": f"{type(exc).__name__}: {exc}",
+                }
+                if error_record not in self.decompilation_errors:
+                    self.decompilation_errors.append(error_record)
                 continue
         return result
+    @staticmethod
+    def _contains_hint(value: str, hint: str) -> bool:
+        """Match a whole identifier/keyword, not an arbitrary substring."""
+        candidate = str(hint).strip()
+        if not candidate:
+            return False
+        pattern = (
+            r"(?<![A-Za-z0-9_])"
+            + re.escape(candidate)
+            + r"(?![A-Za-z0-9_])"
+        )
+        return re.search(pattern, str(value), flags=re.IGNORECASE) is not None
+
     @staticmethod
     def _search_hints(
         component_candidates: list[dict[str, Any]],
@@ -624,7 +664,9 @@ class GhidraEvidenceCollector:
         xref_matches_by_address: dict[str, dict[str, Any]] = {}
         for item in string_items:
             text = str(item.get("value", item.get("string", item.get("text", ""))))
-            if string_hints and any(hint in text.casefold() for hint in string_hints):
+            if string_hints and any(
+                self._contains_hint(text, hint) for hint in string_hints
+            ):
                 matched_strings.append(item)
                 address = self._address_from(item)
                 if address:
@@ -638,9 +680,9 @@ class GhidraEvidenceCollector:
                             },
                         )
                         for ref in self._items(xrefs):
-                            ref_address = self._address_from(ref)
-                            if ref_address:
-                                xref_addresses.append(ref_address)
+                            function_address = self._function_address_from_xref(ref)
+                            if function_address:
+                                xref_addresses.append(function_address)
                         if not self._items(xrefs):
                             raw = json.dumps(xrefs, ensure_ascii=False)
                             xref_addresses.extend(_HEX_RE.findall(raw))
@@ -656,7 +698,9 @@ class GhidraEvidenceCollector:
         for item in function_items:
             name = str(item.get("name", ""))
             address = self._address_from(item)
-            name_match = any(hint in name.casefold() for hint in function_hints)
+            name_match = any(
+                self._contains_hint(name, hint) for hint in function_hints
+            )
             heuristic_match = any(
                 term in name.casefold() for term in heuristic_terms
             )
