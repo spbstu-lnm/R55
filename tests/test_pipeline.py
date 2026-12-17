@@ -4,6 +4,8 @@ from bsca.pipeline import (
     _exception_details,
     _llm_response_format,
     _llm_timeout,
+    _merge_call_graphs,
+    _merge_unique_records,
     _should_refine_assessment,
     httpx_transport,
 )
@@ -34,6 +36,57 @@ class RefinementRoutingTests(unittest.TestCase):
             "refinement_iteration": 1,
             "config": {"max_refinement_iterations": 3},
         }))
+
+
+class CallGraphAggregationTests(unittest.TestCase):
+    def test_graph_counts_are_unique_across_refinement_passes(self):
+        merged = _merge_call_graphs(
+            {
+                "roots": ["0x1000"],
+                "edges": [
+                    {"source_address": "0x1000", "target_address": "0x2000", "call_site": "0x1004"}
+                ],
+                "visited_function_addresses": ["0x1000", "0x2000"],
+                "visited_function_count": 2,
+                "collection_passes": 1,
+                "max_depth": 2,
+                "truncated": False,
+            },
+            {
+                "roots": ["1000", "0x3000"],
+                "edges": [
+                    {"source_address": "0x1000", "target_address": "0x2000", "call_site": "0x1004"},
+                    {"source_address": "0x2000", "target_address": "0x3000", "call_site": "0x2004"},
+                ],
+                "visited_function_addresses": ["0x2000", "0x3000"],
+                "visited_function_count": 2,
+                "collection_passes": 1,
+                "max_depth": 1,
+                "truncated": True,
+            },
+        )
+
+        self.assertEqual(merged["visited_function_count"], 3)
+        self.assertEqual(
+            {address.removeprefix("0x") for address in merged["visited_function_addresses"]},
+            {"1000", "2000", "3000"},
+        )
+        self.assertEqual(len(merged["roots"]), 2)
+        self.assertEqual(len(merged["edges"]), 2)
+        self.assertEqual(merged["collection_passes"], 2)
+        self.assertEqual(merged["max_depth"], 2)
+        self.assertTrue(merged["truncated"])
+
+    def test_decompilation_errors_are_merged_without_duplicates(self):
+        merged = _merge_unique_records(
+            [{"address": "0x1000", "error": "FUNCTION_NOT_FOUND"}],
+            [
+                {"address": "0x1000", "error": "FUNCTION_NOT_FOUND"},
+                {"address": "0x2000", "error": "TIMEOUT"},
+            ],
+            ("address", "error"),
+        )
+        self.assertEqual(len(merged), 2)
 
 
 class LLMRequestConfigurationTests(unittest.TestCase):
