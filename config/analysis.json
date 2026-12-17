@@ -6,7 +6,11 @@
   "ghidra": {
     "functions_per_batch": 50,
     "max_decompiled_functions": 8,
-    "max_function_chars": 6000
+    "max_function_chars": 6000,
+    "max_call_graph_roots": 16,
+    "call_graph_max_depth": 2,
+    "max_call_graph_functions": 64,
+    "max_callees_per_function": 24
   },
   "llm_json_mode": true,
   "llm_max_retries": 0,
