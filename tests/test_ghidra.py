@@ -223,7 +223,10 @@ class GhidraTraversalTests(unittest.IsolatedAsyncioTestCase):
             }
             return {
                 "function": {"address": address},
-                "callees": {"items": targets.get(address, [])},
+                "callees": {
+                    "items": targets.get(address, []),
+                    "has_more": address == "0x1000",
+                },
             }
 
         tools = [
@@ -244,6 +247,7 @@ class GhidraTraversalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidates, ["0x2000", "0x3000"])
         self.assertEqual([item["direction"] for item in calls], ["callees", "callees"])
         self.assertEqual(graph["max_depth"], 2)
+        self.assertTrue(graph["truncated"])
 
     def test_decompilation_budget_prioritizes_xrefs_and_callees_over_roots(self):
         ordered = GhidraEvidenceCollector._ordered_decompile_addresses(
