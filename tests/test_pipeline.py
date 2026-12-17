@@ -1,6 +1,12 @@
 import unittest
 
-from bsca.pipeline import _exception_details, _llm_response_format, _llm_timeout, _should_refine_assessment
+from bsca.pipeline import (
+    _exception_details,
+    _llm_response_format,
+    _llm_timeout,
+    _should_refine_assessment,
+    httpx_transport,
+)
 
 
 class RefinementRoutingTests(unittest.TestCase):
@@ -38,6 +44,7 @@ class LLMRequestConfigurationTests(unittest.TestCase):
             "llm_write_timeout_seconds": 60,
             "llm_pool_timeout_seconds": 10,
         })
+        self.assertIsInstance(timeout, httpx_transport.Timeout)
         self.assertEqual(timeout.connect, 10)
         self.assertIsNone(timeout.read)
         self.assertEqual(timeout.write, 60)
