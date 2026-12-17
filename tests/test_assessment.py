@@ -119,6 +119,28 @@ class AssessmentValidationTests(unittest.TestCase):
         )
         self.assertIsNone(result.reachable)
 
+    def test_validation_keeps_limitations_within_schema_bound(self):
+        result = validate_assessment(
+            VulnerabilityAssessment(
+                status="vulnerable",
+                confidence=0.8,
+                vulnerable_code_present=False,
+                summary="Insufficient evidence.",
+                limitations=[f"limit {index}" for index in range(8)],
+                evidence=[
+                    EvidenceItem(
+                        kind="decompilation",
+                        address="0xdeadbeef",
+                        description="Unobserved function.",
+                        excerpt="return 1;",
+                    )
+                ],
+            ),
+            self.ghidra,
+        )
+        self.assertEqual(result.status, "unknown")
+        self.assertLessEqual(len(result.limitations), 8)
+
     def test_absence_without_fixed_code_does_not_prove_safe(self):
         result = validate_assessment(
             VulnerabilityAssessment(
