@@ -371,6 +371,7 @@ class GhidraEvidenceCollector:
         visited: set[str] = set()
         edges: dict[tuple[str, str, str], dict[str, Any]] = {}
         callee_addresses: list[str] = []
+        callee_pages_truncated = False
 
         while queue and len(visited) < max_functions:
             requested_address, depth = queue.popleft()
@@ -409,6 +410,8 @@ class GhidraEvidenceCollector:
                 if isinstance(calls, dict)
                 else calls
             )
+            if isinstance(callee_page, dict) and callee_page.get("has_more"):
+                callee_pages_truncated = True
             callees = self._items(callee_page)
             # Direct, internal destinations are more useful starting points than
             # indirect or external calls, without relying on target-specific names.
@@ -458,7 +461,7 @@ class GhidraEvidenceCollector:
             "edges": list(edges.values())[:200],
             "visited_function_count": len(visited),
             "max_depth": max_depth,
-            "truncated": bool(queue),
+            "truncated": bool(queue) or callee_pages_truncated,
         }
         return graph, self._dedupe_addresses(callee_addresses)
 
