@@ -33,6 +33,84 @@ def _read_json(path: str) -> dict[str, Any]:
     return value
 
 
+def _merge_unique_records(
+    old_records: Any,
+    new_records: Any,
+    key_fields: tuple[str, ...],
+) -> list[dict[str, Any]]:
+    """Merge record lists while preserving first-seen order."""
+    result: list[dict[str, Any]] = []
+    seen_records: set[tuple[str, ...]] = set()
+    for item in list(old_records or []) + list(new_records or []):
+        if not isinstance(item, dict):
+            continue
+        key = tuple(str(item.get(field, "")).casefold() for field in key_fields)
+        if key not in seen_records:
+            seen_records.add(key)
+            result.append(item)
+    return result
+
+
+def _merge_addresses(old_addresses: Any, new_addresses: Any) -> list[str]:
+    """Merge hexadecimal address lists, ignoring case and optional 0x prefixes."""
+    result: list[str] = []
+    seen: set[str] = set()
+    for address in list(old_addresses or []) + list(new_addresses or []):
+        if not isinstance(address, str) or not address.strip():
+            continue
+        key = address.strip().casefold().removeprefix("0x")
+        if key not in seen:
+            seen.add(key)
+            result.append(address)
+    return result
+
+
+def _merge_call_graphs(
+    old_graph: dict[str, Any] | None,
+    new_graph: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Aggregate graph evidence across refinement passes without misreporting counts."""
+    old = old_graph if isinstance(old_graph, dict) else {}
+    new = new_graph if isinstance(new_graph, dict) else {}
+    merged = dict(old)
+    merged["roots"] = _merge_addresses(old.get("roots", []), new.get("roots", []))
+    merged["edges"] = _merge_unique_records(
+        old.get("edges", []),
+        new.get("edges", []),
+        ("source_address", "target_address", "call_site"),
+    )
+
+    has_visited_addresses = (
+        "visited_function_addresses" in old
+        or "visited_function_addresses" in new
+    )
+    if has_visited_addresses:
+        visited = _merge_addresses(
+            old.get("visited_function_addresses", []),
+            new.get("visited_function_addresses", []),
+        )
+        merged["visited_function_addresses"] = visited
+        merged["visited_function_count"] = len(visited)
+    else:
+        merged["visited_function_count"] = max(
+            int(old.get("visited_function_count", 0)),
+            int(new.get("visited_function_count", 0)),
+        )
+
+    merged["collection_passes"] = (
+        int(old.get("collection_passes", 0))
+        + int(new.get("collection_passes", 0))
+    )
+    merged["max_depth"] = max(
+        int(old.get("max_depth", 0)),
+        int(new.get("max_depth", 0)),
+    )
+    merged["truncated"] = bool(
+        old.get("truncated", False) or new.get("truncated", False)
+    )
+    return merged
+
+
 def _should_refine_assessment(state: BSCAState) -> bool:
     """Refine only a valid unknown verdict, never an LLM/API/schema failure."""
     if state.get("assessment_error"):
@@ -255,68 +333,34 @@ async def build_pipeline(
         merged["has_more_functions"] = evidence.get("has_more_functions", False)
         merged["tool_calls"] = list(previous.get("tool_calls", [])) + evidence.get("tool_calls", [])
 
-        def merge_unique_records(
-            old_records: list[dict[str, Any]],
-            new_records: list[dict[str, Any]],
-            key_fields: tuple[str, ...],
-        ) -> list[dict[str, Any]]:
-            result: list[dict[str, Any]] = []
-            seen_records: set[tuple[str, ...]] = set()
-            for item in old_records + new_records:
-                if not isinstance(item, dict):
-                    continue
-                key = tuple(str(item.get(field, "")).casefold() for field in key_fields)
-                if key not in seen_records:
-                    seen_records.add(key)
-                    result.append(item)
-            return result
-
-        merged["matched_strings"] = merge_unique_records(
+        merged["matched_strings"] = _merge_unique_records(
             previous.get("matched_strings", []),
             evidence.get("matched_strings", []),
             ("address", "value"),
         )
-        merged["matched_functions"] = merge_unique_records(
+        merged["matched_functions"] = _merge_unique_records(
             previous.get("matched_functions", []),
             evidence.get("matched_functions", []),
             ("address", "name"),
         )
-        merged["xref_matches"] = merge_unique_records(
+        merged["xref_matches"] = _merge_unique_records(
             previous.get("xref_matches", []),
             evidence.get("xref_matches", []),
             ("target_address",),
         )
         old_graph = previous.get("call_graph", {})
         new_graph = evidence.get("call_graph", {})
-        if isinstance(old_graph, dict) and isinstance(new_graph, dict):
-            merged_graph = dict(old_graph)
-            merged_graph["roots"] = list(dict.fromkeys(
-                old_graph.get("roots", []) + new_graph.get("roots", [])
-            ))
-            merged_graph["edges"] = merge_unique_records(
-                old_graph.get("edges", []),
-                new_graph.get("edges", []),
-                ("source_address", "target_address", "call_site"),
-            )
-            merged_graph["visited_function_count"] = max(
-                old_graph.get("visited_function_count", 0),
-                new_graph.get("visited_function_count", 0),
-            )
-            merged_graph["max_depth"] = max(
-                old_graph.get("max_depth", 0), new_graph.get("max_depth", 0)
-            )
-            merged_graph["truncated"] = bool(
-                old_graph.get("truncated", False) or new_graph.get("truncated", False)
-            )
-            merged["call_graph"] = merged_graph
-        merged["call_graph_errors"] = merge_unique_records(
+        if isinstance(old_graph, dict) or isinstance(new_graph, dict):
+            merged["call_graph"] = _merge_call_graphs(old_graph, new_graph)
+        merged["call_graph_errors"] = _merge_unique_records(
             previous.get("call_graph_errors", []),
             evidence.get("call_graph_errors", []),
             ("address", "error"),
         )
-        merged["decompilation_errors"] = (
-            list(previous.get("decompilation_errors", []))
-            + evidence.get("decompilation_errors", [])
+        merged["decompilation_errors"] = _merge_unique_records(
+            previous.get("decompilation_errors", []),
+            evidence.get("decompilation_errors", []),
+            ("address", "error"),
         )
         return {
             "ghidra_evidence": merged,
