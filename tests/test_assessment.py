@@ -141,6 +141,30 @@ class AssessmentValidationTests(unittest.TestCase):
         self.assertEqual(result.status, "unknown")
         self.assertLessEqual(len(result.limitations), 8)
 
+
+    def test_search_signature_must_be_observed_verbatim_code(self):
+        result = validate_assessment(
+            VulnerabilityAssessment(
+                status="unknown",
+                summary="Insufficient evidence.",
+                search_signature="int f(void) { return 1; }",
+            ),
+            self.ghidra,
+        )
+        self.assertEqual(result.search_signature, "int f(void) { return 1; }")
+
+    def test_invented_search_signature_is_discarded(self):
+        result = validate_assessment(
+            VulnerabilityAssessment(
+                status="unknown",
+                summary="Insufficient evidence.",
+                search_signature="sqlite3KeyInfoFromExprList(sqlite3 *db)",
+            ),
+            self.ghidra,
+        )
+        self.assertIsNone(result.search_signature)
+        self.assertTrue(any("search signature" in item.lower() for item in result.limitations))
+
     def test_absence_without_fixed_code_does_not_prove_safe(self):
         result = validate_assessment(
             VulnerabilityAssessment(
@@ -215,6 +239,42 @@ class AssessmentPayloadTests(unittest.TestCase):
             for item in payload["ghidra_observations"]["decompiled_functions"]
         ]
         self.assertEqual(addresses, ["0x00401000", "0x00402000"])
+
+
+    def test_bounded_call_graph_is_forwarded_to_assessment(self):
+        evidence = {
+            "decompiled_functions": [
+                {
+                    "address": "0x401000",
+                    "decompilation": {"code": "int f(void) { return 1; }"},
+                }
+            ],
+            "call_graph": {
+                "roots": ["0x401000"],
+                "edges": [
+                    {
+                        "source_address": "0x401000",
+                        "target_address": "0x402000",
+                        "target_name": "helper",
+                        "call_site": "0x401020",
+                        "reference_type": "UNCONDITIONAL_CALL",
+                        "direct": True,
+                        "external": False,
+                        "depth": 1,
+                    }
+                ],
+                "visited_function_count": 2,
+                "max_depth": 2,
+                "truncated": False,
+            },
+        }
+        payload = _build_assessment_payload({}, [], {}, evidence, {})
+        graph = payload["ghidra_observations"]["call_graph"]
+        self.assertEqual(graph["edges"][0]["target_address"], "0x402000")
+        self.assertEqual(
+            payload["ghidra_observations"]["collection_summary"]["call_graph_edge_count"],
+            1,
+        )
 
     def test_empty_model_content_is_reported_as_empty(self):
         with self.assertRaisesRegex(ValueError, "empty content"):
