@@ -11,7 +11,7 @@ The pipeline is intentionally read-only with respect to the Ghidra project. It c
 
 ## 2. Start GhidraMCP
 
-Open the target executable in Ghidra and wait for auto-analysis to finish. Enable the GhidraMCP plugin.
+Open the same input executable in Ghidra, wait for auto-analysis to finish, and enable the GhidraMCP plugin. This is target setup only. Once the pipeline starts, it retrieves hashes, imports, strings, function metadata, Xrefs, and decompilations through MCP itself; no pseudocode or intermediate analysis result is copied into the LLM prompt by hand. The collector verifies that the SHA-256 reported by Ghidra matches the input file hash and stops on a mismatch.
 
 Start the MCP bridge using Streamable HTTP. Use the command supported by the installed GhidraMCP version; for the current package this is:
 
@@ -72,17 +72,18 @@ python -m pip install -e .
 cp .env.example .env
 ```
 
-## 5. Configure fingerprints and the selected CVE
+## 5. Configure reusable fingerprints and the selected CVE
 
-Edit `config/analysis.json`:
+Edit `config/analysis.json` only for run-level metadata and resource controls:
 
-- `application`: application name.
-- `target_cve`: the CVE ID selected in the first part of the laboratory work.
-- `analyst_context`: public CVE description, affected-version range and upstream patch semantics. Treat local reverse-engineering observations as hypotheses; do not enter an expected verdict.
-- `ghidra.string_hints` and `ghidra.function_name_hints`: public advisory terms and Ghidra-generated function names that can guide string/Xref/function selection. Names like `FUN_...` are search hints, not source-level identifications.
+- `application`: application name (optional context).
+- `target_cve`: the CVE ID selected for this laboratory run.
 - `max_refinement_iterations`: maximum additional Ghidra batches requested when the first assessment is inconclusive.
+- LLM input/output limits: resource controls only; they must not contain expected findings.
 
-Add reusable component fingerprints to `config/components.json`. PE file/product version resource fields (such as `FileVersion`, `ProductVersion`, `ProductName`, and `CompanyName`) are extracted when present and can be matched through `match_any_metadata` or a version signature's `metadata` array. Example schema:
+The CVE record is retrieved from NVD at runtime. Ghidra string/function search terms are derived from that CVE response and the component fingerprints matched in the current input binary. Do not add file-specific observations, pseudocode, function addresses, expected component versions, patch-presence conclusions, or expected vulnerability verdicts to `analysis.json`.
+
+Add reusable component reference fingerprints to `config/components.json`. These may contain general component identifiers such as strings, import names, library names, and PE version-resource keys. A component-specific `version_patterns` regular expression can extract a version only when it occurs in the component's textual context. Do not seed a version value observed in the selected binary. Example:
 
 ```json
 {
@@ -95,14 +96,10 @@ Add reusable component fingerprints to `config/components.json`. PE file/product
       "match_any_imports": ["example_init"],
       "match_any_libraries": ["libexample.so"],
       "match_any_metadata": ["ProductName=Example Library"],
-      "version_signatures": [
+      "version_patterns": [
         {
-          "version": "1.2.3",
-          "strings": ["Example Library 1.2.3"],
-          "imports": [],
-          "libraries": [],
-          "metadata": ["ProductVersion=1.2.3"],
-          "require_all": true
+          "regex": "(?i)example library[^0-9]{0,16}(\\d+\\.\\d+\\.\\d+)",
+          "group": 1
         }
       ]
     }
@@ -110,7 +107,7 @@ Add reusable component fingerprints to `config/components.json`. PE file/product
 }
 ```
 
-The example is illustrative, not a fingerprint for the selected binary. A component with no matching marker is not reported as identified. A component can be identified without a precise version; in that case the version candidate list stays empty.
+The example is illustrative, not a fingerprint for the selected binary. A component with no matching marker is not reported as identified. A component can be identified without a precise version; in that case the version candidate list stays empty. An isolated version-like string is not attributed to a component unless the configured component-specific pattern matches it.
 
 ## 6. Run
 
@@ -144,7 +141,7 @@ The report separates component/version candidates, NVD lookup results, raw Ghidr
 ## Limitations
 
 - Component identification is fingerprint-based and depends on the quality and coverage of `components.json`; this is not a universal binary scanner.
-- Version identification only returns versions that have distinguishing configured signatures.
-- The initial Ghidra search is guided by public advisory hints and component fingerprint markers. Without useful hints, function-name heuristics can miss the target code.
+- Version identification only returns versions supported by component-specific patterns or binary version metadata. Unrelated version-like strings are not attributed to a component.
+- Ghidra search terms are derived from the runtime NVD record and matched component fingerprints, followed by generic function-name heuristics and Xref analysis. These heuristics can still miss target code, especially in stripped binaries.
 - NVD availability and rate limits may affect CVE retrieval.
 - The model's conclusions are hypotheses until independently validated.
