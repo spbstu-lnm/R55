@@ -175,6 +175,50 @@ class GhidraResultTests(unittest.TestCase):
         )
         self.assertEqual(address, "0x00401000")
 
+    def test_xref_uses_containing_function_not_instruction_address(self):
+        xref = {
+            "from": "00401020",
+            "type": "DATA",
+            "fromFunction": {
+                "name": "parse_input",
+                "address": "00401000",
+            },
+        }
+        self.assertEqual(
+            GhidraEvidenceCollector._address_from(xref),
+            "0x00401020",
+        )
+        self.assertEqual(
+            GhidraEvidenceCollector._function_address_from_xref(xref),
+            "0x00401000",
+        )
+
+    def test_xref_without_function_metadata_is_not_a_function_root(self):
+        self.assertIsNone(
+            GhidraEvidenceCollector._function_address_from_xref(
+                {"from": "00401020", "type": "DATA"}
+            )
+        )
+
+    def test_search_hints_match_complete_identifiers_and_keywords(self):
+        matches = GhidraEvidenceCollector._contains_hint
+        self.assertFalse(
+            matches("Java_org_telegram_utils_recorder_AudioRecorderNative_nCreate", "order")
+        )
+        self.assertFalse(
+            matches("selectedCandidatePairId", "select")
+        )
+        self.assertTrue(
+            matches("SELECT * FROM sqlite_master ORDER BY name", "select")
+        )
+        self.assertTrue(
+            matches("SELECT * FROM sqlite_master ORDER BY name", "order")
+        )
+        self.assertTrue(matches("sqlite_master", "sqlite_master"))
+        self.assertTrue(
+            matches("sqlite3KeyInfoFromExprList", "sqlite3keyinfofromexprlist")
+        )
+
 class GhidraTraversalTests(unittest.IsolatedAsyncioTestCase):
     async def test_xref_results_are_cached_across_refinement_rounds(self):
         requests = []
@@ -247,7 +291,35 @@ class GhidraTraversalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(candidates, ["0x2000", "0x3000"])
         self.assertEqual([item["direction"] for item in calls], ["callees", "callees"])
         self.assertEqual(graph["max_depth"], 2)
+        self.assertEqual(graph["visited_function_count"], 3)
+        self.assertEqual(
+            set(graph["visited_function_addresses"]),
+            {"0x1000", "0x2000", "0x3000"},
+        )
+        self.assertEqual(graph["collection_passes"], 1)
         self.assertTrue(graph["truncated"])
+
+    async def test_decompilation_errors_are_deduplicated(self):
+        async def get_function(arguments):
+            return {"name": "FUN_1000", "address": arguments["address"]}
+
+        async def decompile(_arguments):
+            raise RuntimeError("FUNCTION_NOT_FOUND")
+
+        tools = [
+            SimpleNamespace(name="get_function_by_address", ainvoke=get_function),
+            SimpleNamespace(name="decompile_function_by_address", ainvoke=decompile),
+        ]
+        collector = GhidraEvidenceCollector(None, tools)
+
+        await collector._decompile_addresses(["0x1000"], 1, 1000)
+        await collector._decompile_addresses(["0x1000"], 1, 1000)
+
+        self.assertEqual(len(collector.decompilation_errors), 1)
+        self.assertEqual(
+            collector.decompilation_errors[0]["error"],
+            "RuntimeError: FUNCTION_NOT_FOUND",
+        )
 
     def test_decompilation_budget_prioritizes_xrefs_and_callees_over_roots(self):
         ordered = GhidraEvidenceCollector._ordered_decompile_addresses(
