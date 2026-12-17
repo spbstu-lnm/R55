@@ -155,36 +155,44 @@ class AssessmentPayloadTests(unittest.TestCase):
             [{"name": "SQLite", "match_score": 2, "matched_strings": ["sqlite_master"]}],
             {"records": [{"id": "CVE-1", "description": "Example advisory"}]},
             evidence,
-            {"application": "sample", "target_cve": "CVE-1"},
+            {
+                "application": "sample",
+                "target_cve": "CVE-1",
+                "analyst_context": "must not be forwarded",
+            },
         )
         self.assertNotIn("tool_calls", payload["ghidra_observations"])
+        self.assertNotIn("analyst_context", payload)
         self.assertEqual(payload["ghidra_observations"]["imports"], ["sqlite3_open"])
         self.assertEqual(
             payload["ghidra_observations"]["decompiled_functions"][0]["decompilation"],
             "int f(void) { return 1; }",
         )
 
-    def test_target_function_is_prioritized_within_function_limit(self):
+    def test_collection_order_is_preserved_without_target_specific_hints(self):
         evidence = {
             "decompiled_functions": [
-                {"address": f"0x40100{i}", "function": {"name": f"helper_{i}"}, "decompilation": {"code": "return 0;"}}
-                for i in range(5)
-            ] + [
-                {"address": "0x0151f4e0", "function": {"name": "FUN_0151f4e0"}, "decompilation": {"code": "return 1;"}}
-            ],
-            "tool_calls": [],
+                {
+                    "address": "0x00401000",
+                    "function": {"name": "parse_record"},
+                    "decompilation": {"code": "return 0;"},
+                },
+                {
+                    "address": "0x00402000",
+                    "function": {"name": "helper"},
+                    "decompilation": {"code": "return 1;"},
+                },
+            ]
         }
         payload = _build_assessment_payload(
             {}, [], {}, evidence,
-            {
-                "ghidra": {"function_name_hints": ["FUN_0151f4e0"]},
-                "max_assessment_functions": 1,
-            },
+            {"max_assessment_functions": 2},
         )
-        self.assertEqual(
-            payload["ghidra_observations"]["decompiled_functions"][0]["address"],
-            "0x0151f4e0",
-        )
+        addresses = [
+            item["address"]
+            for item in payload["ghidra_observations"]["decompiled_functions"]
+        ]
+        self.assertEqual(addresses, ["0x00401000", "0x00402000"])
 
     def test_empty_model_content_is_reported_as_empty(self):
         with self.assertRaisesRegex(ValueError, "empty content"):
