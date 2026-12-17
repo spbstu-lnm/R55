@@ -524,8 +524,13 @@ async def assess_with_llm(
         VulnerabilityAssessment.model_validate(parsed),
         ghidra_evidence,
     )
-    assessment.limitations.append(
+    reachability_note = (
         "GhidraMCP caller data is one level deep; full reachability from a program entry point "
         "was not established by this workflow."
     )
+    if reachability_note not in assessment.limitations:
+        if len(assessment.limitations) >= 8:
+            assessment.limitations[-1] = reachability_note
+        else:
+            assessment.limitations.append(reachability_note)
     return assessment.model_dump()
