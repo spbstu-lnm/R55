@@ -180,6 +180,20 @@ def validate_assessment(
             + ", ".join(invalid_addresses)
         )
 
+    signature = (assessment.search_signature or "").strip()
+    if signature:
+        normalized_signature = _normalize_code(signature)
+        signature_observed = any(
+            normalized_signature in _normalize_code(code)
+            for code in code_by_function.values()
+            if code
+        )
+        if not signature_observed:
+            assessment.search_signature = None
+            assessment.limitations.append(
+                "Discarded a search signature that was not a verbatim substring of observed decompilation."
+            )
+
     decisive_evidence = [item for item in assessment.evidence if item.address]
     if assessment.status != "unknown" and not decisive_evidence:
         assessment.status = "unknown"
