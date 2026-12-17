@@ -31,7 +31,7 @@ class GhidraEvidenceCollector:
         self.xref_cache: dict[str, Any] = {}
         self.function_cache: dict[str, Any] = {}
         self.decompilation_cache: dict[str, Any] = {}
-        self.function_calls_cache: dict[tuple[str, str], Any] = {}
+        self.function_calls_cache: dict[tuple[str, str, int], Any] = {}
 
     @staticmethod
     def _decode_result(value: Any) -> Any:
@@ -344,7 +344,7 @@ class GhidraEvidenceCollector:
     async def _cached_function_calls(
         self, address: str, direction: str, limit: int
     ) -> Any:
-        key = (self._address_key(address), direction)
+        key = (self._address_key(address), direction, limit)
         if key not in self.function_calls_cache:
             self.function_calls_cache[key] = await self.call(
                 "get_function_calls",
@@ -461,7 +461,7 @@ class GhidraEvidenceCollector:
             "edges": list(edges.values())[:200],
             "visited_function_count": len(visited),
             "max_depth": max_depth,
-            "truncated": bool(queue) or callee_pages_truncated,
+            "truncated": bool(queue) or callee_pages_truncated or len(edges) > 200,
         }
         return graph, self._dedupe_addresses(callee_addresses)
 
