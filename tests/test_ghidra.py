@@ -175,6 +175,86 @@ class GhidraResultTests(unittest.TestCase):
         )
         self.assertEqual(address, "0x00401000")
 
+class GhidraTraversalTests(unittest.IsolatedAsyncioTestCase):
+    async def test_xref_results_are_cached_across_refinement_rounds(self):
+        requests = []
+
+        async def get_xrefs(arguments):
+            requests.append(arguments)
+            return {"items": [{"from": "0x401020", "type": "DATA"}]}
+
+        tool = SimpleNamespace(name="get_xrefs_to", ainvoke=get_xrefs)
+        collector = GhidraEvidenceCollector(None, [tool])
+
+        first = await collector._cached_xrefs_to("0x00401000")
+        second = await collector._cached_xrefs_to("00401000")
+
+        self.assertEqual(first, second)
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0]["address"], "0x00401000")
+
+    async def test_call_graph_follows_internal_callees_with_a_depth_bound(self):
+        calls = []
+
+        async def get_function(arguments):
+            address = arguments["address"]
+            return {"name": f"FUN_{address[-4:]}", "address": address}
+
+        async def get_function_calls(arguments):
+            calls.append(arguments)
+            address = arguments["address"]
+            targets = {
+                "0x1000": [
+                    {
+                        "callSite": "0x1004", "target": "0x2000",
+                        "name": "FUN_2000", "direct": True, "external": False,
+                    },
+                    {
+                        "callSite": "0x1008", "target": "0x9000",
+                        "name": "external_api", "direct": True, "external": True,
+                    },
+                ],
+                "0x2000": [
+                    {
+                        "callSite": "0x2004", "target": "0x3000",
+                        "name": "FUN_3000", "direct": True, "external": False,
+                    }
+                ],
+            }
+            return {
+                "function": {"address": address},
+                "callees": {"items": targets.get(address, [])},
+            }
+
+        tools = [
+            SimpleNamespace(name="get_function_by_address", ainvoke=get_function),
+            SimpleNamespace(name="get_function_calls", ainvoke=get_function_calls),
+        ]
+        collector = GhidraEvidenceCollector(None, tools)
+
+        graph, candidates = await collector._collect_call_graph(
+            ["0x1000"], max_depth=2, max_functions=10,
+            max_callees_per_function=10,
+        )
+
+        self.assertEqual(
+            [edge["target_address"] for edge in graph["edges"]],
+            ["0x2000", "0x9000", "0x3000"],
+        )
+        self.assertEqual(candidates, ["0x2000", "0x3000"])
+        self.assertEqual([item["direction"] for item in calls], ["callees", "callees"])
+        self.assertEqual(graph["max_depth"], 2)
+
+    def test_decompilation_budget_prioritizes_xrefs_and_callees_over_roots(self):
+        ordered = GhidraEvidenceCollector._ordered_decompile_addresses(
+            xref_addresses=["0x1000", "0x2000"],
+            callee_addresses=["0x3000", "0x4000"],
+            named_function_addresses=["0x5000", "0x6000"],
+            limit=4,
+        )
+        self.assertEqual(ordered[:3], ["0x3000", "0x1000", "0x5000"])
+        self.assertNotEqual(ordered[0], "0x5000")
+
 
 if __name__ == "__main__":
     unittest.main()
