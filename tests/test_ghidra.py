@@ -127,19 +127,37 @@ class GhidraResultTests(unittest.TestCase):
 
     def test_function_entry_address_prefers_ghidra_function_info(self):
         address = GhidraEvidenceCollector._function_entry_address(
-            {"name": "FUN_0151eeb8", "address": "0151eeb8"},
-            {"function": {"name": "FUN_0151eeb8", "address": "0151eeb8"}, "code": "return;"},
-            "0151eec4",
+            {"name": "FUN_00401000", "address": "00401000"},
+            {"function": {"name": "FUN_00401000", "address": "00401000"}, "code": "return;"},
+            "00401004",
         )
-        self.assertEqual(address, "0x0151eeb8")
+        self.assertEqual(address, "0x00401000")
 
     def test_function_entry_address_reads_decompilation_reference(self):
         address = GhidraEvidenceCollector._function_entry_address(
             {},
-            {"function": {"name": "FUN_0151eeb8", "address": "0151eeb8"}, "code": "return;"},
-            "0151eec4",
+            {"function": {"name": "FUN_00401000", "address": "00401000"}, "code": "return;"},
+            "00401004",
         )
-        self.assertEqual(address, "0x0151eeb8")
+        self.assertEqual(address, "0x00401000")
+
+    def test_search_hints_are_derived_from_component_and_cve_data(self):
+        strings, functions = GhidraEvidenceCollector._search_hints(
+            [{"name": "SQLite", "matched_strings": ["sqlite_master"]}],
+            {
+                "records": [
+                    {
+                        "description": (
+                            "SQLite integer overflow in sqlite3ExampleFunction "
+                            "while handling DISTINCT expressions."
+                        )
+                    }
+                ]
+            },
+        )
+        self.assertIn("sqlite_master", strings)
+        self.assertIn("sqlite3ExampleFunction", functions)
+        self.assertNotIn("0x00401000", functions)
 
     def test_xref_source_address(self):
         address = GhidraEvidenceCollector._address_from(
