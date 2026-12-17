@@ -32,6 +32,11 @@ Rules:
 - status must be vulnerable, not_vulnerable, or unknown.
 - Each evidence item must have kind, address (or null), description, and excerpt (or null).
 - Keep confidence conservative. Empty evidence means status must be unknown.
+- Do not provide hidden chain-of-thought or lengthy internal deliberation.
+- Keep summary at or below 500 characters and reasoning at or below 1500 characters.
+- Return no more than 4 evidence items, with descriptions at or below 300 characters.
+- Each code excerpt must be verbatim and at or below 500 characters.
+- Return no more than 8 concise limitation items.
 """
 
 
@@ -314,54 +319,28 @@ def _compact_decompiled_functions(
     evidence: dict[str, Any],
     config: dict[str, Any],
 ) -> list[dict[str, Any]]:
+    """Preserve runtime relevance order without target-specific address hints."""
     functions = evidence.get("decompiled_functions", [])
     if not isinstance(functions, list):
         return []
 
-    hints = [
-        str(value).casefold()
-        for value in config.get("ghidra", {}).get("function_name_hints", [])
-    ]
-    address_hints = [
-        str(value).casefold().removeprefix("0x")
-        for value in config.get("ghidra", {}).get("function_address_hints", [])
-    ]
-
-    def rank(entry: dict[str, Any], index: int) -> tuple[int, int]:
-        name = (_function_name(entry) or "").casefold()
-        address = str(entry.get("address", "")).casefold().removeprefix("0x")
-        requested = str(entry.get("requested_address", "")).casefold().removeprefix("0x")
-        identity = f"{name} {address} {requested}"
-        for priority, hint in enumerate(hints):
-            if hint and hint in identity:
-                return priority, index
-        for offset, hint in enumerate(address_hints, start=len(hints)):
-            if hint and (hint in address or hint in requested):
-                return offset, index
-        return len(hints) + len(address_hints), index
-
-    ranked = [
-        (rank(entry, index), entry)
-        for index, entry in enumerate(functions)
-        if isinstance(entry, dict)
-    ]
-    ranked.sort(key=lambda pair: pair[0])
-
-    max_functions = max(1, int(config.get("max_assessment_functions", 6)))
-    per_function_chars = max(1000, int(config.get("max_assessment_function_chars", 10000)))
-    total_chars = max(2000, int(config.get("max_assessment_code_chars", 24000)))
+    max_functions = max(1, int(config.get("max_assessment_functions", 4)))
+    per_function_chars = max(500, int(config.get("max_assessment_function_chars", 3500)))
+    total_chars = max(2000, int(config.get("max_assessment_code_chars", 10000)))
     result: list[dict[str, Any]] = []
 
-    for _, entry in ranked:
-        if len(result) >= max_functions or total_chars <= 0:
-            break
+    for entry in functions:
+        if not isinstance(entry, dict) or len(result) >= max_functions or total_chars <= 0:
+            continue
         code = _decompilation_text(entry)
         if not code:
             continue
-        selected = code[: min(len(code), per_function_chars, total_chars)]
-        if len(selected) < len(code):
-            selected += "\n[DECOMPILATION TRUNCATED FOR CONTEXT BUDGET]"
-        total_chars -= min(len(code), per_function_chars, total_chars)
+
+        size = min(len(code), per_function_chars, total_chars)
+        selected = code[:size]
+        if size < len(code):
+            selected += "\\n[DECOMPILATION TRUNCATED FOR CONTEXT BUDGET]"
+        total_chars -= size
 
         compact: dict[str, Any] = {
             "address": str(entry.get("address", "")),
@@ -370,9 +349,6 @@ def _compact_decompiled_functions(
         name = _function_name(entry)
         if name:
             compact["name"] = name
-        requested = entry.get("requested_address")
-        if isinstance(requested, str) and requested != compact["address"]:
-            compact["requested_address"] = requested
         result.append(compact)
 
     return result
@@ -460,7 +436,6 @@ def _build_assessment_payload(
 
     return {
         "application": config.get("application"),
-        "analyst_context": str(config.get("analyst_context", ""))[:5000],
         "target_cve": config.get("target_cve"),
         "binary": compact_binary,
         "component_candidates": compact_candidates,
@@ -508,7 +483,7 @@ async def assess_with_llm(
             status="unknown",
             summary="No relevant function pseudocode was obtained from GhidraMCP.",
             limitations=[
-                "Configure CVE-specific string/function hints or verify that the target is open in Ghidra.",
+                "Search terms are derived automatically from the runtime CVE record and matched component fingerprints.",
                 "No semantic conclusion can be derived from binary metadata alone.",
             ],
         ).model_dump()
@@ -531,8 +506,11 @@ async def assess_with_llm(
             HumanMessage(
                 content=(
                     "Assess whether the selected CVE's vulnerable or fixed implementation "
-                    "is present in this binary. Return one JSON object only. The numeric "
-                    "confidence and limitations array must follow the required types.\n\n"
+                    "is present in this binary. Return one concise JSON object only. Do not "
+                    "write step-by-step chain-of-thought. Keep summary <=500 characters, "
+                    "reasoning <=1500 characters, evidence to at most 4 items, each description "
+                    "<=300 characters, each verbatim excerpt <=500 characters, and limitations "
+                    "to at most 8 items. Use status unknown when observations are insufficient.\n\n"
                     + payload_text
                 )
             ),
