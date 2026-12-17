@@ -266,22 +266,34 @@ class GhidraEvidenceCollector:
         callee_addresses: list[str],
         named_function_addresses: list[str],
         limit: int,
+        priority_function_addresses: list[str] | None = None,
     ) -> list[str]:
-        # Spend most of the decompilation budget on runtime-derived Xref/callee
-        # candidates, while retaining one or two roots to show the call context.
+        # A function matched by an identifier from the CVE advisory is the
+        # strongest dynamic candidate. Keep a slot for it before spending the
+        # remaining budget on Xref/callee context and generic wrapper functions.
+        priority_addresses = GhidraEvidenceCollector._dedupe_addresses(
+            priority_function_addresses or []
+        )
         evidence_order = GhidraEvidenceCollector._interleave_addresses(
             callee_addresses, xref_addresses
+        )
+        priority_slots = (
+            min(len(priority_addresses), max(1, limit // 4))
+            if priority_addresses and limit > 0
+            else 0
         )
         root_slots = (
             min(2, max(1, limit // 4))
             if named_function_addresses and limit > 1
             else 0
         )
-        evidence_slots = max(0, limit - root_slots)
+        evidence_slots = max(0, limit - priority_slots - root_slots)
         ordered = (
-            evidence_order[:evidence_slots]
+            priority_addresses[:priority_slots]
+            + evidence_order[:evidence_slots]
             + named_function_addresses[:root_slots]
             + evidence_order[evidence_slots:]
+            + priority_addresses[priority_slots:]
             + named_function_addresses[root_slots:]
         )
         return GhidraEvidenceCollector._dedupe_addresses(ordered)
@@ -490,11 +502,22 @@ class GhidraEvidenceCollector:
         return graph, self._dedupe_addresses(callee_addresses)
 
     async def _decompile_addresses(
-        self, addresses: list[str], limit: int, max_chars: int
+        self,
+        addresses: list[str],
+        limit: int,
+        max_chars: int,
+        priority_addresses: list[str] | None = None,
+        priority_max_chars: int | None = None,
     ) -> list[dict[str, Any]]:
         result: list[dict[str, Any]] = []
         seen_requests: set[str] = set()
         seen_functions: set[str] = set()
+        priority_keys = {
+            self._address_key(address) for address in (priority_addresses or [])
+        }
+        expanded_priority_chars = max_chars if priority_max_chars is None else max(
+            max_chars, priority_max_chars
+        )
         for address in addresses:
             if address in seen_requests or len(result) >= limit:
                 continue
@@ -508,6 +531,14 @@ class GhidraEvidenceCollector:
                     continue
                 seen_functions.add(normalized_entry)
 
+                is_priority = (
+                    self._address_key(address) in priority_keys
+                    or self._address_key(entry_address) in priority_keys
+                )
+                function_char_limit = (
+                    expanded_priority_chars if is_priority else max_chars
+                )
+
                 callers: Any = {"status": "unavailable"}
                 try:
                     callers = await self._cached_function_calls(
@@ -520,9 +551,10 @@ class GhidraEvidenceCollector:
                     {
                         "address": entry_address,
                         "requested_address": address,
-                        "function": self._bound_result(function, max_chars),
-                        "decompilation": self._bound_result(pseudocode, max_chars),
+                        "function": self._bound_result(function, function_char_limit),
+                        "decompilation": self._bound_result(pseudocode, function_char_limit),
                         "callers": self._bound_result(callers, 3000),
+                        "priority": is_priority,
                     }
                 )
             except Exception as exc:
@@ -548,6 +580,28 @@ class GhidraEvidenceCollector:
         return re.search(pattern, str(value), flags=re.IGNORECASE) is not None
 
     @staticmethod
+    def _function_identifiers_from_cve(
+        cve_lookup: dict[str, Any] | None,
+    ) -> list[str]:
+        """Extract function-like identifiers from the live CVE advisory text."""
+        identifiers: list[str] = []
+        for record in (cve_lookup or {}).get("records", []):
+            if not isinstance(record, dict):
+                continue
+            description = str(record.get("description", ""))
+            for identifier in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]{5,}\b", description):
+                mixed_case = (
+                    identifier != identifier.upper()
+                    and any(char.isupper() for char in identifier[1:])
+                )
+                if "_" in identifier or mixed_case:
+                    if identifier.casefold() not in {
+                        item.casefold() for item in identifiers
+                    }:
+                        identifiers.append(identifier)
+        return identifiers[:10]
+
+    @staticmethod
     def _search_hints(
         component_candidates: list[dict[str, Any]],
         cve_lookup: dict[str, Any] | None,
@@ -568,17 +622,17 @@ class GhidraEvidenceCollector:
             for marker in candidate.get("matched_strings", []):
                 add_unique(string_hints, marker)
 
+        for identifier in GhidraEvidenceCollector._function_identifiers_from_cve(
+            cve_lookup
+        ):
+            # These identifiers are obtained from the advisory at runtime.
+            add_unique(function_hints, identifier)
+            add_unique(string_hints, identifier)
+
         for record in (cve_lookup or {}).get("records", []):
             if not isinstance(record, dict):
                 continue
             description = str(record.get("description", ""))
-            # Function-like identifiers come from the public CVE description, not
-            # from a previously analyzed binary or a hand-maintained address list.
-            for identifier in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]{5,}\b", description):
-                if "_" in identifier or any(char.isupper() for char in identifier[1:]):
-                    add_unique(function_hints, identifier)
-                    add_unique(string_hints, identifier)
-
             # Also search distinctive capitalized/SQL terms occurring in the advisory.
             for term in re.findall(r"\b[A-Za-z][A-Za-z0-9_]{4,}\b", description):
                 if term.isupper() or "_" in term:
@@ -600,6 +654,18 @@ class GhidraEvidenceCollector:
         batch_size = int(ghidra_config.get("functions_per_batch", 12))
         decompile_limit = int(ghidra_config.get("max_decompiled_functions", 4))
         max_function_chars = int(ghidra_config.get("max_function_chars", 6000))
+        max_priority_function_chars = max(
+            max_function_chars,
+            min(
+                24000,
+                int(
+                    ghidra_config.get(
+                        "max_priority_function_chars",
+                        max_function_chars * 2,
+                    )
+                ),
+            ),
+        )
 
         program = await self.call("get_program_info")
         if expected_sha256:
@@ -628,6 +694,10 @@ class GhidraEvidenceCollector:
         )
         string_hints = [value.casefold() for value in string_hints]
         function_hints = [value.casefold() for value in function_hints]
+        priority_function_hints = [
+            value.casefold()
+            for value in self._function_identifiers_from_cve(cve_lookup)
+        ]
 
         # Component fingerprint markers are also used as search terms, never as conclusions.
         for candidate in component_candidates:
@@ -688,6 +758,7 @@ class GhidraEvidenceCollector:
 
         selected_functions: list[dict[str, Any]] = []
         named_function_addresses: list[str] = []
+        priority_function_addresses: list[str] = []
         heuristic_terms = (
             "parse", "decode", "encode", "read", "write", "copy", "alloc",
             "process", "handle", "verify", "validate", "check", "load", "init",
@@ -698,13 +769,23 @@ class GhidraEvidenceCollector:
             name_match = any(
                 self._contains_hint(name, hint) for hint in function_hints
             )
+            priority_name_match = any(
+                self._contains_hint(name, hint)
+                for hint in priority_function_hints
+            )
             heuristic_match = any(
                 term in name.casefold() for term in heuristic_terms
             )
             if address and (name_match or heuristic_match):
                 selected_functions.append(item)
-                named_function_addresses.append(address)
+                if priority_name_match:
+                    priority_function_addresses.append(address)
+                else:
+                    named_function_addresses.append(address)
 
+        priority_function_addresses = self._dedupe_addresses(
+            priority_function_addresses
+        )
         named_function_addresses = self._dedupe_addresses(named_function_addresses)
         xref_addresses = self._dedupe_addresses(xref_addresses)
         roots_limit = max(1, min(32, int(ghidra_config.get("max_call_graph_roots", 16))))
@@ -716,7 +797,8 @@ class GhidraEvidenceCollector:
             1, min(100, int(ghidra_config.get("max_callees_per_function", 24)))
         )
         seed_addresses = self._interleave_addresses(
-            named_function_addresses, xref_addresses
+            priority_function_addresses,
+            self._interleave_addresses(named_function_addresses, xref_addresses),
         )[:roots_limit]
         call_graph, callee_addresses = await self._collect_call_graph(
             seed_addresses,
@@ -730,9 +812,14 @@ class GhidraEvidenceCollector:
             callee_addresses,
             named_function_addresses,
             decompile_limit,
+            priority_function_addresses,
         )
         decompiled = await self._decompile_addresses(
-            relevant_addresses, decompile_limit, max_function_chars
+            relevant_addresses,
+            decompile_limit,
+            max_function_chars,
+            priority_addresses=priority_function_addresses,
+            priority_max_chars=max_priority_function_chars,
         )
 
         return {
