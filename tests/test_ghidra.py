@@ -252,7 +252,7 @@ class GhidraTraversalTests(unittest.IsolatedAsyncioTestCase):
             named_function_addresses=["0x5000", "0x6000"],
             limit=4,
         )
-        self.assertEqual(ordered[:3], ["0x3000", "0x1000", "0x5000"])
+        self.assertEqual(ordered[:4], ["0x3000", "0x1000", "0x4000", "0x5000"])
         self.assertNotEqual(ordered[0], "0x5000")
 
 
