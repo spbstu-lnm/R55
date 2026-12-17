@@ -279,12 +279,52 @@ class GhidraEvidenceCollector:
                 )
                 continue
         return result
+    @staticmethod
+    def _search_hints(
+        component_candidates: list[dict[str, Any]],
+        cve_lookup: dict[str, Any] | None,
+    ) -> tuple[list[str], list[str]]:
+        """Derive Ghidra search terms from reusable fingerprints and fetched CVE data."""
+        string_hints: list[str] = []
+        function_hints: list[str] = []
+
+        def add_unique(target: list[str], value: Any) -> None:
+            if not isinstance(value, str):
+                return
+            value = value.strip()
+            if value and value.casefold() not in {item.casefold() for item in target}:
+                target.append(value)
+
+        for candidate in component_candidates:
+            add_unique(function_hints, candidate.get("name"))
+            for marker in candidate.get("matched_strings", []):
+                add_unique(string_hints, marker)
+
+        for record in (cve_lookup or {}).get("records", []):
+            if not isinstance(record, dict):
+                continue
+            description = str(record.get("description", ""))
+            # Function-like identifiers come from the public CVE description, not
+            # from a previously analyzed binary or a hand-maintained address list.
+            for identifier in re.findall(r"\\b[A-Za-z_][A-Za-z0-9_]{5,}\\b", description):
+                if "_" in identifier or any(char.isupper() for char in identifier[1:]):
+                    add_unique(function_hints, identifier)
+                    add_unique(string_hints, identifier)
+
+            # Also search distinctive capitalized/SQL terms occurring in the advisory.
+            for term in re.findall(r"\\b[A-Za-z][A-Za-z0-9_]{4,}\\b", description):
+                if term.isupper() or "_" in term:
+                    add_unique(string_hints, term)
+
+        return string_hints[:16], function_hints[:10]
+
     async def collect(
         self,
         config: dict[str, Any],
         component_candidates: list[dict[str, Any]],
         offset: int = 0,
         expected_sha256: str | None = None,
+        cve_lookup: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         call_start = len(self.calls)
         decompilation_error_start = len(self.decompilation_errors)
@@ -314,8 +354,12 @@ class GhidraEvidenceCollector:
 
         function_items = self._items(functions_page)
         string_items = self._items(strings_page)
-        function_hints = [str(x).casefold() for x in ghidra_config.get("function_name_hints", [])]
-        string_hints = [str(x).casefold() for x in ghidra_config.get("string_hints", [])]
+        string_hints, function_hints = self._search_hints(
+            component_candidates,
+            cve_lookup,
+        )
+        string_hints = [value.casefold() for value in string_hints]
+        function_hints = [value.casefold() for value in function_hints]
 
         # Component fingerprint markers are also used as search terms, never as conclusions.
         for candidate in component_candidates:
@@ -381,28 +425,18 @@ class GhidraEvidenceCollector:
             name = str(item.get("name", ""))
             address = self._address_from(item)
             name_match = any(hint in name.casefold() for hint in function_hints)
-            heuristic_match = not function_hints and any(
+            heuristic_match = any(
                 term in name.casefold() for term in heuristic_terms
             )
             if address and (name_match or heuristic_match):
                 selected_functions.append(item)
-                if name_match:
-                    named_function_addresses.append(address)
+                named_function_addresses.append(address)
 
-        # Explicit function address hints and name matches must be tried before
-        # broad Xref-derived candidates; otherwise the decompilation limit can
-        # be exhausted before the CVE-specific targets are reached.
-        address_hints: list[str] = []
-        for value in ghidra_config.get("function_address_hints", []):
-            raw_address = str(value).strip()
-            if _ADDRESS_RE.fullmatch(raw_address):
-                address_hints.append(
-                    raw_address if raw_address.lower().startswith("0x") else f"0x{raw_address}"
-                )
-
+        # Prioritize runtime-derived function-name matches and Xref sources.
         relevant_addresses = list(dict.fromkeys(
-            address_hints + named_function_addresses + xref_addresses
+            named_function_addresses + xref_addresses
         ))
+        decompiled = await self._decompile_addresses(
         decompiled = await self._decompile_addresses(
             relevant_addresses, decompile_limit, max_function_chars
         )
@@ -415,7 +449,7 @@ class GhidraEvidenceCollector:
             "matched_functions": selected_functions[:100],
             "xref_matches": xref_matches[:100],
             "decompiled_functions": decompiled,
-            "next_offset": offset + len(function_items),
+            "next_offset": offset + len(self._items(functions_page)),
             "has_more_functions": bool(
                 isinstance(functions_page, dict) and functions_page.get("has_more")
             ),
