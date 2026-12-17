@@ -683,9 +683,6 @@ class GhidraEvidenceCollector:
                             function_address = self._function_address_from_xref(ref)
                             if function_address:
                                 xref_addresses.append(function_address)
-                        if not self._items(xrefs):
-                            raw = json.dumps(xrefs, ensure_ascii=False)
-                            xref_addresses.extend(_HEX_RE.findall(raw))
                     except Exception:
                         continue
 
