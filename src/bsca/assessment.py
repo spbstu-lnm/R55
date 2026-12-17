@@ -345,6 +345,10 @@ def _compact_decompiled_functions(
 
     max_functions = max(1, int(config.get("max_assessment_functions", 4)))
     per_function_chars = max(500, int(config.get("max_assessment_function_chars", 3500)))
+    priority_function_chars = max(
+        per_function_chars,
+        int(config.get("max_assessment_priority_function_chars", 6500)),
+    )
     total_chars = max(2000, int(config.get("max_assessment_code_chars", 10000)))
     result: list[dict[str, Any]] = []
 
@@ -355,7 +359,11 @@ def _compact_decompiled_functions(
         if not code:
             continue
 
-        size = min(len(code), per_function_chars, total_chars)
+        function_char_limit = (
+            priority_function_chars if entry.get("priority") is True
+            else per_function_chars
+        )
+        size = min(len(code), function_char_limit, total_chars)
         selected = code[:size]
         if size < len(code):
             selected += "\n[DECOMPILATION TRUNCATED FOR CONTEXT BUDGET]"
@@ -365,6 +373,8 @@ def _compact_decompiled_functions(
             "address": str(entry.get("address", "")),
             "decompilation": selected,
         }
+        if entry.get("priority") is True:
+            compact["priority"] = True
         name = _function_name(entry)
         if name:
             compact["name"] = name
