@@ -590,11 +590,11 @@ class GhidraEvidenceCollector:
                 continue
             description = str(record.get("description", ""))
             for identifier in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]{5,}\b", description):
-                mixed_case = (
-                    identifier != identifier.upper()
+                camel_case = (
+                    identifier[0].islower()
                     and any(char.isupper() for char in identifier[1:])
                 )
-                if "_" in identifier or mixed_case:
+                if "_" in identifier or camel_case:
                     if identifier.casefold() not in {
                         item.casefold() for item in identifiers
                     }:
