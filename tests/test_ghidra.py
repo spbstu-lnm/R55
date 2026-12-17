@@ -22,10 +22,10 @@ class GhidraResultTests(unittest.TestCase):
         result = GhidraEvidenceCollector._decode_result(
             {
                 "success": True,
-                "data": {"name": "libtmessages.49.so", "sha256": "abc123"},
+                "data": {"name": "sample.so", "sha256": "abc123"},
             }
         )
-        self.assertEqual(result["name"], "libtmessages.49.so")
+        self.assertEqual(result["name"], "sample.so")
         self.assertEqual(result["sha256"], "abc123")
 
     def test_decode_nested_mcp_text_and_ghidra_envelope(self):
@@ -65,14 +65,14 @@ class GhidraResultTests(unittest.TestCase):
             content=[{"type": "text", "text": "Program information loaded."}],
             artifact={
                 "structured_content": {
-                    "name": "libtmessages.49.so",
+                    "name": "sample.so",
                     "sha256": "abc123",
                 }
             },
             status="success",
         )
         result = GhidraEvidenceCollector._decode_result(message)
-        self.assertEqual(result["name"], "libtmessages.49.so")
+        self.assertEqual(result["name"], "sample.so")
         self.assertEqual(result["sha256"], "abc123")
 
     def test_decode_langchain_tool_message_text_fallback(self):
@@ -80,7 +80,7 @@ class GhidraResultTests(unittest.TestCase):
             content=[
                 {
                     "type": "text",
-                    "text": '{"name": "libtmessages.49.so", "sha256": "abc123"}',
+                    "text": '{"name": "sample.so", "sha256": "abc123"}',
                 }
             ],
             artifact=None,
