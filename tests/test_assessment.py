@@ -246,13 +246,13 @@ class AssessmentPayloadTests(unittest.TestCase):
             {
                 "decompiled_functions": [
                     {
+                        "address": "0x2000",
+                        "decompilation": {"code": "N" * 8000},
+                    },
+                    {
                         "address": "0x1000",
                         "priority": True,
                         "decompilation": {"code": "P" * 8000},
-                    },
-                    {
-                        "address": "0x2000",
-                        "decompilation": {"code": "N" * 8000},
                     },
                 ]
             },
@@ -264,8 +264,10 @@ class AssessmentPayloadTests(unittest.TestCase):
             },
         )
 
+        self.assertEqual(compact[0]["address"], "0x1000")
         self.assertEqual(len(compact[0]["decompilation"].split("\n")[0]), 6500)
         self.assertTrue(compact[0]["priority"])
+        self.assertEqual(compact[1]["address"], "0x2000")
         self.assertEqual(len(compact[1]["decompilation"].split("\n")[0]), 3500)
         self.assertNotIn("priority", compact[1])
 
