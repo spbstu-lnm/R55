@@ -157,7 +157,20 @@ class GhidraResultTests(unittest.TestCase):
         )
         self.assertIn("sqlite_master", strings)
         self.assertIn("sqlite3ExampleFunction", functions)
+        self.assertNotIn("ORDER", functions)
+        self.assertNotIn("DISTINCT", functions)
         self.assertNotIn("0x00401000", functions)
+
+    def test_cve_function_identifiers_are_extracted_without_sql_keywords(self):
+        identifiers = GhidraEvidenceCollector._function_identifiers_from_cve({
+            "records": [{
+                "description": (
+                    "SQLite issue in sqlite3KeyInfoFromExprList when processing "
+                    "SELECT and ORDER BY DISTINCT clauses."
+                )
+            }]
+        })
+        self.assertEqual(identifiers, ["sqlite3KeyInfoFromExprList"])
 
     def test_xref_source_address(self):
         address = GhidraEvidenceCollector._address_from(
@@ -321,6 +334,16 @@ class GhidraTraversalTests(unittest.IsolatedAsyncioTestCase):
             collector.decompilation_errors[0]["error"],
             "RuntimeError: FUNCTION_NOT_FOUND",
         )
+
+    def test_decompilation_budget_prioritizes_advisory_function_match(self):
+        ordered = GhidraEvidenceCollector._ordered_decompile_addresses(
+            xref_addresses=["0x1000", "0x2000"],
+            callee_addresses=["0x3000", "0x4000"],
+            named_function_addresses=["0x5000", "0x6000"],
+            limit=4,
+            priority_function_addresses=["0x7000"],
+        )
+        self.assertEqual(ordered[:4], ["0x7000", "0x3000", "0x1000", "0x5000"])
 
     def test_decompilation_budget_prioritizes_xrefs_and_callees_over_roots(self):
         ordered = GhidraEvidenceCollector._ordered_decompile_addresses(
