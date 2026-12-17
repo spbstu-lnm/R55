@@ -306,13 +306,13 @@ class GhidraEvidenceCollector:
             description = str(record.get("description", ""))
             # Function-like identifiers come from the public CVE description, not
             # from a previously analyzed binary or a hand-maintained address list.
-            for identifier in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]{5,}\\b", description):
+            for identifier in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]{5,}\b", description):
                 if "_" in identifier or any(char.isupper() for char in identifier[1:]):
                     add_unique(function_hints, identifier)
                     add_unique(string_hints, identifier)
 
             # Also search distinctive capitalized/SQL terms occurring in the advisory.
-            for term in re.findall(r"\b[A-Za-z][A-Za-z0-9_]{4,}\\b", description):
+            for term in re.findall(r"\b[A-Za-z][A-Za-z0-9_]{4,}\b", description):
                 if term.isupper() or "_" in term:
                     add_unique(string_hints, term)
 
