@@ -335,6 +335,38 @@ class GhidraTraversalTests(unittest.IsolatedAsyncioTestCase):
             "RuntimeError: FUNCTION_NOT_FOUND",
         )
 
+    async def test_priority_function_receives_larger_decompilation_limit(self):
+        async def get_function(arguments):
+            return {"name": "sqlite3ExampleFunction", "address": arguments["address"]}
+
+        async def decompile(_arguments):
+            return {"code": "x" * 100}
+
+        async def get_function_calls(_arguments):
+            return {"callers": []}
+
+        tools = [
+            SimpleNamespace(name="get_function_by_address", ainvoke=get_function),
+            SimpleNamespace(name="decompile_function_by_address", ainvoke=decompile),
+            SimpleNamespace(name="get_function_calls", ainvoke=get_function_calls),
+        ]
+        collector = GhidraEvidenceCollector(None, tools)
+
+        result = await collector._decompile_addresses(
+            ["0x1000"],
+            1,
+            10,
+            priority_addresses=["0x1000"],
+            priority_max_chars=80,
+        )
+
+        self.assertTrue(result[0]["priority"])
+        self.assertEqual(
+            len(result[0]["decompilation"]["code"].split("\n")[0]),
+            80,
+        )
+        self.assertIn("[TRUNCATED]", result[0]["decompilation"]["code"])
+
     def test_decompilation_budget_prioritizes_advisory_function_match(self):
         ordered = GhidraEvidenceCollector._ordered_decompile_addresses(
             xref_addresses=["0x1000", "0x2000"],
