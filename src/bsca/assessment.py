@@ -339,7 +339,7 @@ def _compact_decompiled_functions(
         size = min(len(code), per_function_chars, total_chars)
         selected = code[:size]
         if size < len(code):
-            selected += "\\n[DECOMPILATION TRUNCATED FOR CONTEXT BUDGET]"
+            selected += "\n[DECOMPILATION TRUNCATED FOR CONTEXT BUDGET]"
         total_chars -= size
 
         compact: dict[str, Any] = {
