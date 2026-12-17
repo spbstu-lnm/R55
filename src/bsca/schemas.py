@@ -18,10 +18,10 @@ class ComponentCandidate(BaseModel):
 
 
 class EvidenceItem(BaseModel):
-    kind: str
+    kind: str = Field(max_length=40)
     address: str | None = None
-    description: str
-    excerpt: str | None = None
+    description: str = Field(max_length=300)
+    excerpt: str | None = Field(default=None, max_length=500)
 
 
 class VulnerabilityAssessment(BaseModel):
@@ -30,11 +30,11 @@ class VulnerabilityAssessment(BaseModel):
     vulnerable_code_present: bool | None = None
     fixed_code_present: bool | None = None
     reachable: bool | None = None
-    summary: str
-    reasoning: str = ""
-    evidence: list[EvidenceItem] = Field(default_factory=list)
-    limitations: list[str] = Field(default_factory=list)
-    search_signature: str | None = None
+    summary: str = Field(max_length=500)
+    reasoning: str = Field(default="", max_length=1500)
+    evidence: list[EvidenceItem] = Field(default_factory=list, max_length=4)
+    limitations: list[str] = Field(default_factory=list, max_length=8)
+    search_signature: str | None = Field(default=None, max_length=512)
 
 
 class BSCAState(TypedDict, total=False):
