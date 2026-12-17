@@ -121,7 +121,7 @@ async def build_pipeline(
         temperature=0,
         timeout=_llm_timeout(config),
         max_retries=int(config.get("llm_max_retries", 0)),
-        max_tokens=int(config.get("llm_max_output_tokens", 8192)),
+        max_tokens=int(config.get("llm_max_output_tokens", 16384)),
     )
     response_format = _llm_response_format(config)
     if response_format is not None:
@@ -172,6 +172,7 @@ async def build_pipeline(
                 state.get("component_candidates", []),
                 offset=state.get("ghidra_offset", 0),
                 expected_sha256=state.get("binary_info", {}).get("sha256"),
+                cve_lookup=state.get("cve_lookup", {}),
             )
             return {"ghidra_evidence": evidence}
         except Exception as exc:
@@ -231,6 +232,7 @@ async def build_pipeline(
                 state.get("component_candidates", []),
                 offset=next_offset,
                 expected_sha256=state.get("binary_info", {}).get("sha256"),
+                cve_lookup=state.get("cve_lookup", {}),
             )
         except Exception as exc:
             errors = list(state.get("errors", []))
