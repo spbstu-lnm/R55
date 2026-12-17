@@ -86,6 +86,31 @@ class FingerprintTests(unittest.TestCase):
         self.assertEqual(len(candidates), 1)
         self.assertEqual(candidates[0]["version_candidates"], ["1.2.3"])
 
+    def test_generic_component_bound_version_pattern(self):
+        config = {
+            "components": [
+                {
+                    "name": "SQLite",
+                    "match_any_strings": ["sqlite_master"],
+                    "version_patterns": [
+                        {
+                            "regex": r"(?i)sqlite(?:\s+version)?[^0-9]{0,16}(\d+\.\d+\.\d+)",
+                            "group": 1,
+                        }
+                    ],
+                }
+            ]
+        }
+        unrelated = identify_components(
+            {"strings": ["sqlite_master", "2.4.1"]}, config
+        )
+        self.assertEqual(unrelated[0]["version_candidates"], [])
+
+        identified = identify_components(
+            {"strings": ["sqlite_master", "SQLite version 2.4.1"]}, config
+        )
+        self.assertEqual(identified[0]["version_candidates"], ["2.4.1"])
+
     def test_no_match_does_not_guess(self):
         candidates = identify_components(
             {"strings": ["unrelated"], "imports": []},
