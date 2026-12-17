@@ -7,6 +7,7 @@
     "functions_per_batch": 50,
     "max_decompiled_functions": 8,
     "max_function_chars": 6000,
+    "max_priority_function_chars": 12000,
     "max_call_graph_roots": 16,
     "call_graph_max_depth": 2,
     "max_call_graph_functions": 64,
@@ -21,6 +22,7 @@
   "max_assessment_payload_chars": 24000,
   "max_assessment_functions": 4,
   "max_assessment_function_chars": 3500,
+  "max_assessment_priority_function_chars": 6500,
   "max_assessment_code_chars": 10000,
   "llm_max_output_tokens": 16384
 }
