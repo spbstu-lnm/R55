@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from typing import Any
 
 from langchain_mcp_adapters.client import MultiServerMCPClient
@@ -25,6 +26,12 @@ class GhidraEvidenceCollector:
         self.initialization_error = initialization_error
         self.calls: list[dict[str, Any]] = []
         self.decompilation_errors: list[dict[str, str]] = []
+        self.call_graph_errors: list[dict[str, str]] = []
+        # These caches live for the complete pipeline run, including refinement rounds.
+        self.xref_cache: dict[str, Any] = {}
+        self.function_cache: dict[str, Any] = {}
+        self.decompilation_cache: dict[str, Any] = {}
+        self.function_calls_cache: dict[tuple[str, str], Any] = {}
 
     @staticmethod
     def _decode_result(value: Any) -> Any:
@@ -183,7 +190,8 @@ class GhidraEvidenceCollector:
     def _address_from(item: dict[str, Any]) -> str | None:
         for key in (
             "address", "entry", "entry_point", "function_address", "start_address",
-            "from", "to", "from_address", "fromAddress",
+            "target", "target_address", "to_address", "from", "to",
+            "from_address", "fromAddress",
         ):
             value = item.get(key)
             if isinstance(value, str) and _ADDRESS_RE.fullmatch(value):
@@ -195,6 +203,80 @@ class GhidraEvidenceCollector:
                 if address:
                     return address
         return None
+
+    @staticmethod
+    def _address_key(address: str) -> str:
+        return address.strip().lower().removeprefix("0x")
+
+    @staticmethod
+    def _dedupe_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        unique: list[dict[str, Any]] = []
+        seen: set[tuple[str, str, str]] = set()
+        for item in items:
+            address = GhidraEvidenceCollector._address_from(item) or ""
+            name = str(item.get("name", "")).casefold()
+            value = str(
+                item.get("value", item.get("string", item.get("text", "")))
+            ).casefold()
+            key = (address.casefold(), name, value)
+            if key not in seen:
+                seen.add(key)
+                unique.append(item)
+        return unique
+
+    @staticmethod
+    def _interleave_addresses(
+        first: list[str], second: list[str]
+    ) -> list[str]:
+        result: list[str] = []
+        seen: set[str] = set()
+        for index in range(max(len(first), len(second))):
+            for values in (first, second):
+                if index >= len(values):
+                    continue
+                address = values[index]
+                key = GhidraEvidenceCollector._address_key(address)
+                if key and key not in seen:
+                    seen.add(key)
+                    result.append(address)
+        return result
+
+    @staticmethod
+    def _ordered_decompile_addresses(
+        xref_addresses: list[str],
+        callee_addresses: list[str],
+        named_function_addresses: list[str],
+        limit: int,
+    ) -> list[str]:
+        # Spend most of the decompilation budget on runtime-derived Xref/callee
+        # candidates, while retaining one or two roots to show the call context.
+        evidence_order = GhidraEvidenceCollector._interleave_addresses(
+            callee_addresses, xref_addresses
+        )
+        root_slots = (
+            min(2, max(1, limit // 4))
+            if named_function_addresses and limit > 1
+            else 0
+        )
+        evidence_slots = max(0, limit - root_slots)
+        ordered = (
+            evidence_order[:evidence_slots]
+            + named_function_addresses[:root_slots]
+            + evidence_order[evidence_slots:]
+            + named_function_addresses[root_slots:]
+        )
+        return GhidraEvidenceCollector._dedupe_addresses(ordered)
+
+    @staticmethod
+    def _dedupe_addresses(addresses: list[str]) -> list[str]:
+        result: list[str] = []
+        seen: set[str] = set()
+        for address in addresses:
+            key = GhidraEvidenceCollector._address_key(address)
+            if key and key not in seen:
+                seen.add(key)
+                result.append(address)
+        return result
 
     @staticmethod
     def _bound_result(value: Any, max_chars: int, depth: int = 0) -> Any:
@@ -234,6 +316,152 @@ class GhidraEvidenceCollector:
                         return candidate if candidate.lower().startswith("0x") else f"0x{candidate}"
         return fallback if fallback.lower().startswith("0x") else f"0x{fallback}"
 
+    async def _cached_xrefs_to(self, address: str) -> Any:
+        key = self._address_key(address)
+        if key not in self.xref_cache:
+            self.xref_cache[key] = await self.call(
+                "get_xrefs_to", {"address": address, "offset": 0, "limit": 100}
+            )
+        return self.xref_cache[key]
+
+    async def _cached_function(self, address: str) -> Any:
+        key = self._address_key(address)
+        if key not in self.function_cache:
+            result = await self.call("get_function_by_address", {"address": address})
+            entry = self._function_entry_address(result, {}, address)
+            self.function_cache[key] = result
+            self.function_cache[self._address_key(entry)] = result
+        return self.function_cache[key]
+
+    async def _cached_decompilation(self, address: str) -> Any:
+        key = self._address_key(address)
+        if key not in self.decompilation_cache:
+            self.decompilation_cache[key] = await self.call(
+                "decompile_function_by_address", {"address": address}
+            )
+        return self.decompilation_cache[key]
+
+    async def _cached_function_calls(
+        self, address: str, direction: str, limit: int
+    ) -> Any:
+        key = (self._address_key(address), direction)
+        if key not in self.function_calls_cache:
+            self.function_calls_cache[key] = await self.call(
+                "get_function_calls",
+                {
+                    "address": address,
+                    "direction": direction,
+                    "offset": 0,
+                    "limit": limit,
+                },
+            )
+        return self.function_calls_cache[key]
+
+    async def _collect_call_graph(
+        self,
+        seed_addresses: list[str],
+        max_depth: int,
+        max_functions: int,
+        max_callees_per_function: int,
+    ) -> tuple[dict[str, Any], list[str]]:
+        """Collect a bounded, runtime-derived call graph from matched functions/Xrefs."""
+        roots = self._dedupe_addresses(seed_addresses)
+        queue = deque((address, 0) for address in roots)
+        queued = {self._address_key(address) for address in roots}
+        visited: set[str] = set()
+        edges: dict[tuple[str, str, str], dict[str, Any]] = {}
+        callee_addresses: list[str] = []
+
+        while queue and len(visited) < max_functions:
+            requested_address, depth = queue.popleft()
+            try:
+                function = await self._cached_function(requested_address)
+                entry_address = self._function_entry_address(
+                    function, {}, requested_address
+                )
+            except Exception as exc:
+                self.call_graph_errors.append({
+                    "address": requested_address,
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+                continue
+
+            source_key = self._address_key(entry_address)
+            if source_key in visited:
+                continue
+            visited.add(source_key)
+            if depth >= max_depth:
+                continue
+
+            try:
+                calls = await self._cached_function_calls(
+                    entry_address, "callees", max_callees_per_function
+                )
+            except Exception as exc:
+                self.call_graph_errors.append({
+                    "address": entry_address,
+                    "error": f"{type(exc).__name__}: {exc}",
+                })
+                continue
+
+            callee_page = (
+                calls.get("callees", calls)
+                if isinstance(calls, dict)
+                else calls
+            )
+            callees = self._items(callee_page)
+            # Direct, internal destinations are more useful starting points than
+            # indirect or external calls, without relying on target-specific names.
+            callees.sort(
+                key=lambda item: (
+                    bool(item.get("external", False)),
+                    not bool(item.get("direct", False)),
+                )
+            )
+            for callee in callees[:max_callees_per_function]:
+                target_address = self._address_from(callee)
+                external = bool(callee.get("external", False))
+                call_site = callee.get("callSite", callee.get("call_site"))
+                target_name = callee.get("name")
+                if not target_address:
+                    continue
+
+                edge_key = (
+                    source_key,
+                    self._address_key(target_address),
+                    str(call_site or ""),
+                )
+                edges.setdefault(
+                    edge_key,
+                    {
+                        "source_address": entry_address,
+                        "target_address": target_address,
+                        "target_name": target_name,
+                        "call_site": call_site,
+                        "reference_type": callee.get("refType", callee.get("ref_type")),
+                        "direct": bool(callee.get("direct", False)),
+                        "external": external,
+                        "depth": depth + 1,
+                    },
+                )
+                if external:
+                    continue
+
+                callee_addresses.append(target_address)
+                target_key = self._address_key(target_address)
+                if depth + 1 < max_depth and target_key not in queued:
+                    queued.add(target_key)
+                    queue.append((target_address, depth + 1))
+
+        graph = {
+            "roots": roots,
+            "edges": list(edges.values())[:200],
+            "visited_function_count": len(visited),
+            "max_depth": max_depth,
+            "truncated": bool(queue),
+        }
+        return graph, self._dedupe_addresses(callee_addresses)
+
     async def _decompile_addresses(
         self, addresses: list[str], limit: int, max_chars: int
     ) -> list[dict[str, Any]]:
@@ -245,11 +473,9 @@ class GhidraEvidenceCollector:
                 continue
             seen_requests.add(address)
             try:
-                function = await self.call("get_function_by_address", {"address": address})
-                pseudocode = await self.call(
-                    "decompile_function_by_address", {"address": address}
-                )
-                entry_address = self._function_entry_address(function, pseudocode, address)
+                function = await self._cached_function(address)
+                entry_address = self._function_entry_address(function, {}, address)
+                pseudocode = await self._cached_decompilation(entry_address)
                 normalized_entry = entry_address.casefold()
                 if normalized_entry in seen_functions:
                     continue
@@ -257,9 +483,8 @@ class GhidraEvidenceCollector:
 
                 callers: Any = {"status": "unavailable"}
                 try:
-                    callers = await self.call(
-                        "get_function_calls",
-                        {"address": entry_address, "direction": "callers", "offset": 0, "limit": 100},
+                    callers = await self._cached_function_calls(
+                        entry_address, "callers", 100
                     )
                 except Exception:
                     # Reachability can remain unknown when the MCP server lacks this tool.
@@ -352,8 +577,8 @@ class GhidraEvidenceCollector:
         imports = await self.call("list_imports", {"offset": 0, "limit": 500})
         strings_page = await self.call("list_strings", {"offset": 0, "limit": 1000})
 
-        function_items = self._items(functions_page)
-        string_items = self._items(strings_page)
+        function_items = self._dedupe_items(self._items(functions_page))
+        string_items = self._dedupe_items(self._items(strings_page))
         string_hints, function_hints = self._search_hints(
             component_candidates,
             cve_lookup,
@@ -388,9 +613,12 @@ class GhidraEvidenceCollector:
                 except Exception:
                     pass
 
+        function_items = self._dedupe_items(function_items)
+        string_items = self._dedupe_items(string_items)
+
         xref_addresses: list[str] = []
         matched_strings: list[dict[str, Any]] = []
-        xref_matches: list[dict[str, Any]] = []
+        xref_matches_by_address: dict[str, dict[str, Any]] = {}
         for item in string_items:
             text = str(item.get("value", item.get("string", item.get("text", ""))))
             if string_hints and any(hint in text.casefold() for hint in string_hints):
@@ -398,12 +626,13 @@ class GhidraEvidenceCollector:
                 address = self._address_from(item)
                 if address:
                     try:
-                        xrefs = await self.call("get_xrefs_to", {"address": address})
-                        xref_matches.append(
+                        xrefs = await self._cached_xrefs_to(address)
+                        xref_matches_by_address.setdefault(
+                            self._address_key(address),
                             {
                                 "target_address": address,
                                 "references": self._bound_result(xrefs, 3000),
-                            }
+                            },
                         )
                         for ref in self._items(xrefs):
                             ref_address = self._address_from(ref)
@@ -432,10 +661,32 @@ class GhidraEvidenceCollector:
                 selected_functions.append(item)
                 named_function_addresses.append(address)
 
-        # Prioritize runtime-derived function-name matches and Xref sources.
-        relevant_addresses = list(dict.fromkeys(
-            named_function_addresses + xref_addresses
-        ))
+        named_function_addresses = self._dedupe_addresses(named_function_addresses)
+        xref_addresses = self._dedupe_addresses(xref_addresses)
+        roots_limit = max(1, min(32, int(ghidra_config.get("max_call_graph_roots", 16))))
+        max_depth = max(0, min(4, int(ghidra_config.get("call_graph_max_depth", 2))))
+        max_graph_functions = max(
+            1, min(128, int(ghidra_config.get("max_call_graph_functions", 64)))
+        )
+        max_callees = max(
+            1, min(100, int(ghidra_config.get("max_callees_per_function", 24)))
+        )
+        seed_addresses = self._interleave_addresses(
+            named_function_addresses, xref_addresses
+        )[:roots_limit]
+        call_graph, callee_addresses = await self._collect_call_graph(
+            seed_addresses,
+            max_depth,
+            max_graph_functions,
+            max_callees,
+        )
+
+        relevant_addresses = self._ordered_decompile_addresses(
+            xref_addresses,
+            callee_addresses,
+            named_function_addresses,
+            decompile_limit,
+        )
         decompiled = await self._decompile_addresses(
             relevant_addresses, decompile_limit, max_function_chars
         )
@@ -444,9 +695,11 @@ class GhidraEvidenceCollector:
             "program_info": program,
             "function_page": function_items,
             "imports": imports,
-            "matched_strings": matched_strings[:100],
-            "matched_functions": selected_functions[:100],
-            "xref_matches": xref_matches[:100],
+            "matched_strings": self._dedupe_items(matched_strings)[:100],
+            "matched_functions": self._dedupe_items(selected_functions)[:100],
+            "xref_matches": list(xref_matches_by_address.values())[:100],
+            "call_graph": call_graph,
+            "call_graph_errors": self.call_graph_errors[:50],
             "decompiled_functions": decompiled,
             "next_offset": offset + len(self._items(functions_page)),
             "has_more_functions": bool(
