@@ -14,6 +14,8 @@ The implementation is a controlled LangGraph workflow. Static extraction and can
 
 Insufficient evidence must result in `unknown`, not a guessed component version or vulnerability verdict.
 
+Only reusable component fingerprints, application metadata, and the selected CVE identifier are configured before a run. File-specific pseudocode, target-function addresses, expected versions, and expected vulnerability verdicts are not seeded into the pipeline. NVD and Ghidra observations are fetched during execution, and the Ghidra program hash must match the input file hash.
+
 ## Layout
 
 - `src/bsca/`: pipeline implementation.
