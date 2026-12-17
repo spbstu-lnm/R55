@@ -23,8 +23,11 @@ Rules:
 - Every decisive evidence item must use the exact function entry address of a decompiled function.
 - Every decisive evidence item must include an excerpt copied verbatim from that function's decompilation.
 - Do not cite Xrefs alone as proof of the vulnerable/fixed implementation; use them to explain references/reachability only.
-- GhidraMCP caller data is one level deep, not a complete path from an entry point.
-- Do not set reachable=true from a one-level caller list alone. Use null unless an explicit entry-point path is provided.
+- GhidraMCP call-graph edges are bounded observations, not proof of a complete call graph.
+- The collector's graph roots are matched functions and Xref sources, not an exhaustive set of program entry points; leave reachable null.
+- search_signature must be null or a short, exact verbatim substring of supplied decompiled code (<=512 characters).
+- Never invent a function prototype, symbol, or signature that does not occur in the supplied observations.
+- A search signature is a reusable code marker, not a substitute for address-validated vulnerability evidence.
 - Return exactly one JSON object and no Markdown or prose outside it.
 - confidence MUST be a JSON number from 0.0 to 1.0, never a label such as "low", "medium", or "high".
 - limitations MUST be an array of strings, including when empty.
@@ -201,10 +204,10 @@ def validate_assessment(
             "Absence of the vulnerable pattern alone is insufficient to prove a fixed implementation."
         )
 
-    if assessment.reachable is True:
+    if assessment.reachable is not None:
         assessment.reachable = None
         assessment.limitations.append(
-            "A one-level caller list does not prove a path from a program entry point."
+            "The bounded graph is rooted at matched functions/Xrefs and does not prove or disprove entry-point reachability."
         )
 
     # Validation may add limitations after parsing; preserve the schema's maxItems bound.
@@ -394,6 +397,7 @@ def _build_assessment_payload(
     program_keys = (
         "name", "program_name", "sha256", "language", "compiler",
         "image_base", "executable_format", "executable_path",
+        "entryPoints", "entry_points",
     )
     compact_program = (
         {key: program[key] for key in program_keys if key in program}
@@ -412,8 +416,31 @@ def _build_assessment_payload(
             if call.get("status") == "error":
                 tool_errors += 1
 
+    raw_call_graph = ghidra_evidence.get("call_graph", {})
+    compact_call_graph = None
+    if isinstance(raw_call_graph, dict):
+        compact_call_graph = {
+            "roots": raw_call_graph.get("roots", [])[:16],
+            "edges": [
+                {
+                    key: edge[key]
+                    for key in (
+                        "source_address", "target_address", "target_name",
+                        "call_site", "reference_type", "direct", "external", "depth",
+                    )
+                    if key in edge
+                }
+                for edge in raw_call_graph.get("edges", [])[:40]
+                if isinstance(edge, dict)
+            ],
+            "visited_function_count": raw_call_graph.get("visited_function_count", 0),
+            "max_depth": raw_call_graph.get("max_depth", 0),
+            "truncated": bool(raw_call_graph.get("truncated", False)),
+        }
+
     observations = {
         "program_info": compact_program,
+        "call_graph": compact_call_graph,
         "imports": _compact_imports(ghidra_evidence.get("imports")),
         "matched_strings": _compact_strings(ghidra_evidence.get("matched_strings")),
         "matched_functions": [
@@ -431,6 +458,9 @@ def _build_assessment_payload(
             "matched_string_count": len(ghidra_evidence.get("matched_strings", [])),
             "matched_function_count": len(ghidra_evidence.get("matched_functions", [])),
             "xref_match_count": len(ghidra_evidence.get("xref_matches", [])),
+            "call_graph_edge_count": len(raw_call_graph.get("edges", []))
+            if isinstance(raw_call_graph, dict) else 0,
+            "call_graph_error_count": len(ghidra_evidence.get("call_graph_errors", [])),
             "tool_call_counts": tool_counts,
             "tool_error_count": tool_errors,
         },
@@ -512,7 +542,9 @@ async def assess_with_llm(
                     "write step-by-step chain-of-thought. Keep summary <=500 characters, "
                     "reasoning <=1500 characters, evidence to at most 4 items, each description "
                     "<=300 characters, each verbatim excerpt <=500 characters, and limitations "
-                    "to at most 8 items. Use status unknown when observations are insufficient.\n\n"
+                    "to at most 8 items. Set search_signature to null unless you can copy a short "
+                    "exact substring from supplied decompiled code; do not invent a prototype. "
+                    "Use status unknown when observations are insufficient.\n\n"
                     + payload_text
                 )
             ),
@@ -525,8 +557,7 @@ async def assess_with_llm(
         ghidra_evidence,
     )
     reachability_note = (
-        "GhidraMCP caller data is one level deep; full reachability from a program entry point "
-        "was not established by this workflow."
+        "The bounded graph is rooted at matched functions/Xrefs and does not prove or disprove entry-point reachability."
     )
     if reachability_note not in assessment.limitations:
         if len(assessment.limitations) >= 8:
