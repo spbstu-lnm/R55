@@ -51,6 +51,57 @@ def _merge_unique_records(
     return result
 
 
+def _decompilation_length(entry: dict[str, Any]) -> int:
+    value = entry.get("decompilation")
+    if isinstance(value, str):
+        return len(value)
+    if isinstance(value, dict):
+        for key in ("code", "pseudocode", "decompilation"):
+            code = value.get(key)
+            if isinstance(code, str):
+                return len(code)
+    return 0
+
+
+def _merge_decompiled_functions(
+    old_functions: Any,
+    new_functions: Any,
+) -> list[dict[str, Any]]:
+    """Preserve order while upgrading entries with targeted priority evidence."""
+    result = [
+        item for item in list(old_functions or []) if isinstance(item, dict)
+    ]
+    positions: dict[str, int] = {}
+    for index, item in enumerate(result):
+        address = str(item.get("address", "")).strip().casefold().removeprefix("0x")
+        if address:
+            positions.setdefault(address, index)
+
+    for item in list(new_functions or []):
+        if not isinstance(item, dict):
+            continue
+        address = str(item.get("address", "")).strip().casefold().removeprefix("0x")
+        if not address or address not in positions:
+            if address:
+                positions[address] = len(result)
+            result.append(item)
+            continue
+
+        index = positions[address]
+        previous = result[index]
+        new_priority = item.get("priority") is True
+        old_priority = previous.get("priority") is True
+        if (
+            (new_priority and not old_priority)
+            or (
+                new_priority == old_priority
+                and _decompilation_length(item) > _decompilation_length(previous)
+            )
+        ):
+            result[index] = item
+    return result
+
+
 def _merge_addresses(old_addresses: Any, new_addresses: Any) -> list[str]:
     """Merge hexadecimal address lists, ignoring case and optional 0x prefixes."""
     result: list[str] = []
@@ -320,15 +371,12 @@ async def build_pipeline(
             merged["refinement_error"] = f"{type(exc).__name__}: {exc}"
             return {"ghidra_evidence": merged, "errors": errors}
 
-        prior_functions = list(previous.get("decompiled_functions", []))
-        known = {item.get("address") for item in prior_functions}
-        new_functions = [
-            item for item in evidence.get("decompiled_functions", [])
-            if item.get("address") not in known
-        ]
         merged = dict(previous)
         merged["function_page"] = evidence.get("function_page", [])
-        merged["decompiled_functions"] = prior_functions + new_functions
+        merged["decompiled_functions"] = _merge_decompiled_functions(
+            previous.get("decompiled_functions", []),
+            evidence.get("decompiled_functions", []),
+        )
         merged["next_offset"] = evidence.get("next_offset", next_offset)
         merged["has_more_functions"] = evidence.get("has_more_functions", False)
         merged["tool_calls"] = list(previous.get("tool_calls", [])) + evidence.get("tool_calls", [])
