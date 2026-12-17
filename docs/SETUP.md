@@ -79,9 +79,10 @@ Edit `config/analysis.json` only for run-level metadata and resource controls:
 - `application`: application name (optional context).
 - `target_cve`: the CVE ID selected for this laboratory run.
 - `max_refinement_iterations`: maximum additional Ghidra batches requested when the first assessment is inconclusive.
+- `ghidra.max_call_graph_roots`, `call_graph_max_depth`, `max_call_graph_functions`, and `max_callees_per_function`: generic resource bounds for traversing runtime-discovered function relationships.
 - LLM input/output limits: resource controls only; they must not contain expected findings.
 
-The CVE record is retrieved from NVD at runtime. Ghidra string/function search terms are derived from that CVE response and the component fingerprints matched in the current input binary. Do not add file-specific observations, pseudocode, function addresses, expected component versions, patch-presence conclusions, or expected vulnerability verdicts to `analysis.json`.
+The CVE record is retrieved from NVD at runtime. Ghidra string/function search terms are derived from that CVE response and the component fingerprints matched in the current input binary. The collector deduplicates strings/functions, caches Xrefs and call-graph queries across refinement rounds, and follows internal callees from the current run's matched functions and Xref sources. Traversal depth, roots, function count, and per-function callees are bounded by generic resource settings. Decompiled candidates from callees/Xrefs receive priority over matched wrapper functions, while a small part of the budget is reserved for call-context roots. Do not add file-specific observations, pseudocode, function addresses, expected component versions, patch-presence conclusions, or expected vulnerability verdicts to `analysis.json`.
 
 Add reusable component reference fingerprints to `config/components.json`. These may contain general component identifiers such as strings, import names, library names, and PE version-resource keys. A component-specific `version_patterns` regular expression can extract a version only when it occurs in the component's textual context. Do not seed a version value observed in the selected binary. Example:
 
@@ -142,6 +143,7 @@ The report separates component/version candidates, NVD lookup results, raw Ghidr
 
 - Component identification is fingerprint-based and depends on the quality and coverage of `components.json`; this is not a universal binary scanner.
 - Version identification only returns versions supported by component-specific patterns or binary version metadata. Unrelated version-like strings are not attributed to a component.
-- Ghidra search terms are derived from the runtime NVD record and matched component fingerprints, followed by generic function-name heuristics and Xref analysis. These heuristics can still miss target code, especially in stripped binaries.
+- Ghidra search terms are derived from the runtime NVD record and matched component fingerprints, followed by generic function-name heuristics, Xrefs, and a bounded callee traversal. The graph is a partial view, not a complete call graph; it does not prove reachability from an entry point unless such a path is explicitly present. These heuristics can still miss target code, especially in stripped binaries.
+- Xref and call-graph results are cached for one pipeline run. The configured traversal limits can leave relevant functions unexplored.
 - NVD availability and rate limits may affect CVE retrieval.
 - The model's conclusions are hypotheses until independently validated.
